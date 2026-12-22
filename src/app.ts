@@ -1,3 +1,5 @@
+import { commerceRoutes } from "./commerce/routes.js";
+import { CommerceError } from "./commerce/rules.js";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -138,18 +140,25 @@ export function createApp(db: PrismaClient) {
     });
     res.sendStatus(204);
   });
+  privateApi.use(commerceRoutes(db));
   app.use("/api", privateApi);
   app.use((_req, res) => {
     res.status(404).json({ error: "Route not found" });
   });
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
-    if (error instanceof ZodError) {
+    if (error instanceof CommerceError) {
       res
-        .status(400)
+        .status(error.status)
         .json({
-          error: "Invalid request",
-          issues: error.issues.map(({ path, message }) => ({ path, message })),
+          error: error.message,
+          code: error.code,
+          details: error.details,
         });
+    } else if (error instanceof ZodError) {
+      res.status(400).json({
+        error: "Invalid request",
+        issues: error.issues.map(({ path, message }) => ({ path, message })),
+      });
     } else if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2002"

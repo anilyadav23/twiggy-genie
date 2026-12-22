@@ -121,14 +121,18 @@ model Dish {
 
 /// One persistent cart per account. Clear items and advance version on checkout.
 model Cart {
-  userId        String         @id @db.Uuid
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  restaurantId  String?
-  restaurant    Restaurant?    @relation(fields: [restaurantId], references: [id])
-  version       Int            @default(0)
-  updatedAt     DateTime       @updatedAt
-  items         CartItem[]
-  confirmations Confirmation[]
+  requestedDiet  Diet?
+  extraAllergens Allergen[]     @default([])
+  maxTotal       Int?
+  maxEtaMinutes  Int?
+  userId         String         @id @db.Uuid
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurantId   String?
+  restaurant     Restaurant?    @relation(fields: [restaurantId], references: [id])
+  version        Int            @default(0)
+  updatedAt      DateTime       @updatedAt
+  items          CartItem[]
+  confirmations  Confirmation[]
 
   @@unique([userId, restaurantId])
 }

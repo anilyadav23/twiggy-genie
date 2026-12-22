@@ -2,7 +2,7 @@
 
 Twiggy Genie is a food-ordering assistant for six Indian cities. The goal is to let someone order through Twiggy's own chat or an external MCP client with the same dietary, budget and checkout rules.
 
-**Implemented** — The Express API supports signup, login, logout, user profiles and evaluation tokens. PostgreSQL stores the seeded catalogue and account data. The schema includes carts, quotes and orders. Search, checkout, order simulation, MCP tools, Genie and the intent benchmark are planned.
+**Implemented** — The Express API supports accounts, profiles, evaluation tokens, filtered restaurant search, menus, delivery estimates and persistent carts with dietary and budget checks. PostgreSQL stores the catalogue and customer data. Checkout, order simulation, MCP tools, Genie and the intent benchmark are planned.
 
 ## Run the commerce API
 
@@ -60,6 +60,51 @@ npm run build
 ```
 
 Use `npm start` to run the compiled API. The integration tests cover the catalogue, credentials, bearer expiry and revocation, profile isolation, validation and cart constraints. The 40 conversational intent cases require the future agent and are separate from these tests.
+
+## Restaurant search, menus and cart
+
+Use the bearer token from the [evaluation profile](#try-an-evaluation-profile) or a regular login. For an existing checkout of the repository, run `npm run db:generate` and `npm run db:migrate` before starting the updated API. The second migration preserves account and cart data.
+
+| Request | Behaviour |
+| --- | --- |
+| `GET /api/restaurants` | Lists open restaurants in the user's city with at least one matching dish. Returns each restaurant's best match, match count, lowest price and fastest ETA. |
+| `GET /api/restaurants/:restaurantId/menu` | Returns matching dishes with price, rating, spice level, allergens, prep time and ETA. |
+| `GET /api/cart` | Recalculates prices, constraints, total and ETA. Returns a version, validation issues and an extra-confirmation flag. |
+| `POST /api/cart/items` | Adds `{"dishId":"D2114","quantity":1}`. Repeating the request increments the quantity. |
+| `PATCH /api/cart/items/:dishId` | Sets an absolute `quantity`, swaps to a `replacementDishId`, or does both atomically. A swap keeps the original quantity unless supplied. |
+| `DELETE /api/cart/items/:dishId` | Removes one line. Removing the last line also resets order-specific constraints. |
+| `DELETE /api/cart` | Empties the cart so another restaurant can be selected. |
+
+### Find and add a dish in PowerShell
+
+Continue with the fresh Bengaluru evaluation profile above. In v1 this finds dish `D2114` at ₹272 with an estimated 19-minute delivery from the city reference point.
+
+```powershell
+$filters = 'q=dosa&veg=true&maxPrice=299&minSpice=4&maxEtaMinutes=30&sort=eta'
+$matches = Invoke-RestMethod -Uri "$base/api/restaurants?$filters" -Headers $headers
+$restaurant = $matches.restaurants[0]
+$menu = Invoke-RestMethod -Uri "$base/api/restaurants/$($restaurant.id)/menu?$filters" -Headers $headers
+$body = @{
+  dishId = $menu.dishes[0].id
+  quantity = 1
+  constraints = @{ diet='veg'; allergens=@('peanut'); maxTotal=299; maxEtaMinutes=30 }
+} | ConvertTo-Json -Depth 4
+$cart = Invoke-RestMethod -Method Post -Uri "$base/api/cart/items" -Headers $headers -ContentType 'application/json' -Body $body
+$cart | Select-Object version, total, etaMinutes, valid
+```
+
+### Filters and ETA
+
+Both catalogue routes accept `q` (restaurant, cuisine or dish name), `cuisine` (exact, case-insensitive), `veg=true`, `diet`, `excludeAllergens` (comma-separated), `minPrice`, `maxPrice`, `minRating` (restaurant), `minDishRating`, `minSpice`, `maxSpice`, `maxEtaMinutes` and `sort=rating|price|eta`. Bounds are inclusive. Ratings default to highest first. Price and ETA sort lowest first. The server excludes free-text restaurant descriptions and uses the dataset's `is_open` flag.
+
+Distances use the Haversine formula with a 6,371 km Earth radius. Travel time is the unrounded straight-line distance divided by 20 km/h, rounded up to the next minute. ETA adds the longest prep time in the cart. This simulator assumes parallel preparation and does not model roads or traffic. The response identifies the source as `profile` for saved coordinates or `city_centroid` for the mean of the 20 v1 restaurant locations in the user's city. Text addresses alone are not geocoded.
+
+### Cart protections
+
+- Profile rules always apply. A search filter affects only that request. To carry a stricter request into the cart, pass `constraints` with an add or edit. The server merges allergen exclusions and keeps the stricter diet, total cap and ETA across edits until the cart is empty.
+- Catalogue prices are per serving. The server recalculates the entire cart using stored prices and quantities of 1–99 per dish. The saved budget is a hard cap until the user edits it. Totals above ₹2,000 set `requiresExtraConfirmation`. Checkout and approval collection are still pending.
+- Send `expectedVersion` in a POST or PATCH body or as a DELETE query parameter to reject stale edits. A transaction serializes changes per account. A failed swap leaves the original line intact.
+- Invalid inputs return 400. Stale versions and restaurant switches return 409. A rejected addition or edit returns 422 with a code such as `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED` or `ETA_EXCEEDED`. If profile changes make an existing cart invalid, `GET /api/cart` reports `valid: false` with issues and allows removal.
 
 ## What a good order looks like
 
@@ -123,7 +168,7 @@ Run all 40 cases end to end with fresh profiles. The dataset contains 13 distinc
 
 ## Remaining work
 
-1. Implement restaurant search, menus, cart changes, ETA, transactional checkout and order simulation. Test user isolation at every step.
+1. Implement transactional checkout, explicit confirmation and order simulation. Test user isolation at every step.
 2. Expose the eight MCP tools. Test with MCP Inspector, including stale confirmations, concurrent submissions, closed restaurants and direct calls that bypass chat.
 3. Build streaming Genie chat, a readable tool trace and a live cart. Push simulated order updates over SSE from `PLACED` through `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`.
 4. Run evaluations, publish measured results and a failure analysis, and document deployment in `ARCHITECTURE.md`. Add Hinglish and voice ordering after the checkout tests pass.

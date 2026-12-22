@@ -10,7 +10,7 @@ const aliases: Record<string, string> = {
   milk: "dairy",
   soya: "soy",
 };
-const allergen = z
+export const allergen = z
   .string()
   .trim()
   .toLowerCase()
