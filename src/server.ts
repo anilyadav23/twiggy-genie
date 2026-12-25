@@ -1,5 +1,6 @@
 import { createDb } from "./db.js";
 import { createApp } from "./app.js";
+import { startSimulator } from "./commerce/orders.js";
 
 const db = createDb();
 const port = Number(process.env.PORT ?? 3000);
@@ -9,7 +10,9 @@ const server = createApp(db).listen(port, host, () =>
   console.log("Twiggy API listening on http://" + host + ":" + port),
 );
 
+const stopSimulator = startSimulator(db);
 function close() {
+  stopSimulator();
   server.close(async () => {
     await db.$disconnect();
   });

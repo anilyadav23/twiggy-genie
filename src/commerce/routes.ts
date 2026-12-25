@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { orderRoutes } from "./order-routes.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { viewCart, editCart } from "./cart.js";
 import { getMenu, searchRestaurants } from "./catalogue.js";
@@ -6,6 +7,7 @@ import { restaurantId, dishId, filters, add, change, remove } from "./input.js";
 
 export function commerceRoutes(db: PrismaClient) {
   const router = Router();
+  router.use("/orders", orderRoutes(db));
   router.get("/restaurants", async (req, res) => {
     res.json(
       await searchRestaurants(

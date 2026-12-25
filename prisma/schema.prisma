@@ -159,6 +159,8 @@ model Confirmation {
   expiresAt       DateTime
   consumedAt      DateTime?
   extraApprovedAt DateTime?
+  quoteDigest     String?   @db.Char(64)
+  challengeId     String?   @db.Uuid
   order           Order?
 
   @@unique([userId, id])

@@ -24,11 +24,21 @@ type State = {
 };
 type Issue = { code: string; dishId?: string };
 
-async function read(tx: Prisma.TransactionClient, userId: string) {
+export async function lockAccount(
+  tx: Prisma.TransactionClient,
+  userId: string,
+) {
+  await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id"=${userId}::uuid FOR UPDATE`;
+}
+
+export async function readCart(tx: Prisma.TransactionClient, userId: string) {
   const { cart, ...profile } = await tx.user.findUniqueOrThrow({
     where: { id: userId },
     select: {
       ...profileSelect,
+      profileVersion: true,
+      address: true,
+      isEval: true,
       cart: {
         include: {
           restaurant: { select: restaurantSelect },
@@ -95,7 +105,7 @@ export function summarizeCart(profile: Profile, state: State) {
 export function viewCart(db: PrismaClient, userId: string) {
   return db.$transaction(
     async (tx) => {
-      const { profile, state } = await read(tx, userId);
+      const { profile, state } = await readCart(tx, userId);
       return summarizeCart(profile, state);
     },
     { isolationLevel: "RepeatableRead" },
@@ -158,8 +168,8 @@ async function propose(
 export function editCart(db: PrismaClient, userId: string, edit: Edit) {
   return db.$transaction(async (tx) => {
     // All edits for an account serialize with each other and with profile updates.
-    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id"=${userId}::uuid FOR UPDATE`;
-    const { profile, state } = await read(tx, userId);
+    await lockAccount(tx, userId);
+    const { profile, state } = await readCart(tx, userId);
     if (
       edit.expectedVersion !== undefined &&
       edit.expectedVersion !== state.version

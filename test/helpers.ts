@@ -18,7 +18,11 @@ before(async () => {
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   try {
-    await db.user.deleteMany({ where: { id: { in: [...created] } } });
+    const ids = [...created];
+    await db.$transaction([
+      db.order.deleteMany({ where: { userId: { in: ids } } }),
+      db.user.deleteMany({ where: { id: { in: ids } } }),
+    ]);
   } finally {
     await db.$disconnect();
   }
@@ -26,7 +30,7 @@ after(async () => {
 
 async function request(
   path: string,
-  status: number,
+  status: number | number[],
   body?: unknown,
   token?: string,
   method = body === undefined ? "GET" : "POST",
@@ -39,8 +43,11 @@ async function request(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  assert.equal(res.status, status, path);
-  return status === 204 ? null : res.json();
+  assert.ok(
+    [status].flat().includes(res.status),
+    path + " expected " + status + " received " + res.status,
+  );
+  return res.status === 204 ? null : res.json();
 }
 const profile = {
   diet: "veg",

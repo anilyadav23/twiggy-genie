@@ -2,7 +2,7 @@
 
 Twiggy Genie is a food-ordering assistant for six Indian cities. The goal is to let someone order through Twiggy's own chat or an external MCP client with the same dietary, budget and checkout rules.
 
-**Implemented** — The Express API supports accounts, profiles, evaluation tokens, filtered restaurant search, menus, delivery estimates and persistent carts with dietary and budget checks. PostgreSQL stores the catalogue and customer data. Checkout, order simulation, MCP tools, Genie and the intent benchmark are planned.
+**Implemented** — The Express API supports accounts, profiles, evaluation tokens, filtered restaurant search, menus, delivery estimates and persistent carts with dietary and budget checks. PostgreSQL stores the catalogue and customer data. Checkout, tracking, cancellation and the order simulator are available. MCP tools, Genie and the intent benchmark are planned.
 
 ## Run the commerce API
 
@@ -59,11 +59,11 @@ npm test
 npm run build
 ```
 
-Use `npm start` to run the compiled API. The integration tests cover the catalogue, credentials, bearer expiry and revocation, profile isolation, validation and cart constraints. The 40 conversational intent cases require the future agent and are separate from these tests.
+Use `npm start` to run the compiled API. The integration tests cover the catalogue, credentials, bearer expiry and revocation, profile isolation, validation, cart constraints, transactional checkout, tracking and cancellation. The 40 conversational intent cases require the future agent and are separate from these tests.
 
 ## Restaurant search, menus and cart
 
-Use the bearer token from the [evaluation profile](#try-an-evaluation-profile) or a regular login. For an existing checkout of the repository, run `npm run db:generate` and `npm run db:migrate` before starting the updated API. The second migration preserves account and cart data.
+Use the bearer token from the [evaluation profile](#try-an-evaluation-profile) or a regular login. For an existing checkout of the repository, run `npm run db:generate` and `npm run db:migrate` before starting the updated API. The third migration adds quote verification and a second approval for high-value orders.
 
 | Request | Behaviour |
 | --- | --- |
@@ -102,9 +102,55 @@ Distances use the Haversine formula with a 6,371 km Earth radius. Travel time is
 ### Cart protections
 
 - Profile rules always apply. A search filter affects only that request. To carry a stricter request into the cart, pass `constraints` with an add or edit. The server merges allergen exclusions and keeps the stricter diet, total cap and ETA across edits until the cart is empty.
-- Catalogue prices are per serving. The server recalculates the entire cart using stored prices and quantities of 1–99 per dish. The saved budget is a hard cap until the user edits it. Totals above ₹2,000 set `requiresExtraConfirmation`. Checkout and approval collection are still pending.
+- Catalogue prices are per serving. The server recalculates the entire cart using stored prices and quantities of 1–99 per dish. The saved budget is a hard cap until the user edits it. Totals above ₹2,000 set `requiresExtraConfirmation`. The API requires a second confirmation request before placing these orders.
 - Send `expectedVersion` in a POST or PATCH body or as a DELETE query parameter to reject stale edits. A transaction serializes changes per account. A failed swap leaves the original line intact.
 - Invalid inputs return 400. Stale versions and restaurant switches return 409. A rejected addition or edit returns 422 with a code such as `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED` or `ETA_EXCEEDED`. If profile changes make an existing cart invalid, `GET /api/cart` reports `valid: false` with issues and allows removal.
+
+## Checkout and order tracking
+
+These authenticated endpoints simulate orders locally. They never charge a payment method or contact a restaurant.
+
+| Request | Result |
+| --- | --- |
+| `POST /api/orders/preview` with `{}` | A five-minute quote with a single-use `confirmationId`, items, delivery address, total, ETA and `requiresExtraConfirmation`. |
+| `POST /api/orders/place` | Send `{"confirmationId":"<id>","confirmed":true}` after user approval. HTTP 201 returns the receipt and `orderId`. HTTP 202 requests a second approval. |
+| `GET /api/orders/:orderId` | The owner's receipt, current status, original ETA, simulated minutes remaining and cancellation eligibility. |
+| `POST /api/orders/:orderId/cancel` with `{}` | Cancel during `PLACED` or `ACCEPTED`. Repeating cancellation is safe. Once preparation starts the server returns HTTP 409. |
+
+### Try the checkout in PowerShell
+
+Continue with the populated cart and authorization headers from the search example. Inspect the preview before approving it.
+
+```powershell
+function Send-TwiggyRequest($path, $data) {
+  Invoke-RestMethod -Method Post -Uri "$base/api/orders/$path" -Headers $headers -ContentType 'application/json' -Body ($data | ConvertTo-Json)
+}
+$quote = Send-TwiggyRequest 'preview' @{}
+$quote | ConvertTo-Json -Depth 6
+if ((Read-Host 'Place this simulated order? Type yes') -eq 'yes') {
+  $approval = @{confirmationId=$quote.confirmationId; confirmed=$true}
+  $result = Send-TwiggyRequest 'place' $approval
+  if ($result.status -eq 'EXTRA_CONFIRMATION_REQUIRED') {
+    if ((Read-Host "Confirm the total of INR $($result.total) again? Type yes") -eq 'yes') {
+      $approval.challengeId = $result.challengeId
+      $result = Send-TwiggyRequest 'place' $approval
+    }
+  }
+  if ($result.orderId) {
+    Invoke-RestMethod -Uri "$base/api/orders/$($result.orderId)" -Headers $headers
+  }
+}
+```
+
+For a cancellable order, run `Send-TwiggyRequest "$($result.orderId)/cancel" @{}`. Evaluation accounts without a street address use a labelled delivery location in their profile city.
+
+### Confirmation and simulation
+
+The server checks ownership, expiry, cart and profile versions, the quoted details and current cart rules. If a price, ETA, delivery address or cart line changes, request another preview. The order transaction consumes the confirmation, saves item names, unit prices and quantities, and clears the cart together. Concurrent retries cannot create another order. Other users receive HTTP 404 for private IDs.
+
+Above ₹2,000, the first approval returns `EXTRA_CONFIRMATION_REQUIRED` with a quote-specific `challengeId`. Replaying that request returns the same challenge. The client must ask the user again and submit both IDs with `confirmed: true` before expiry. A server can check the two requests, but the client is responsible for collecting both human approvals.
+
+The simulator runs every second. One estimated delivery minute takes two real seconds. Orders start at `PLACED`, move to `ACCEPTED` at 10% of the ETA, `PREPARING` at 25%, `OUT_FOR_DELIVERY` at 75% and `DELIVERED` at 100%. Tracking and cancellation also check elapsed time, so a delayed worker cannot extend the cancellation window. Saved placement times let the simulator catch up after a restart. `CANCELLED` and `DELIVERED` are final.
 
 ## What a good order looks like
 
@@ -168,7 +214,6 @@ Run all 40 cases end to end with fresh profiles. The dataset contains 13 distinc
 
 ## Remaining work
 
-1. Implement transactional checkout, explicit confirmation and order simulation. Test user isolation at every step.
-2. Expose the eight MCP tools. Test with MCP Inspector, including stale confirmations, concurrent submissions, closed restaurants and direct calls that bypass chat.
-3. Build streaming Genie chat, a readable tool trace and a live cart. Push simulated order updates over SSE from `PLACED` through `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`.
-4. Run evaluations, publish measured results and a failure analysis, and document deployment in `ARCHITECTURE.md`. Add Hinglish and voice ordering after the checkout tests pass.
+1. Expose the eight MCP tools. Test with MCP Inspector, including stale confirmations, concurrent submissions, closed restaurants and direct calls that bypass chat.
+2. Build streaming Genie chat, a readable tool trace and a live cart. Push simulated order updates over SSE from `PLACED` through `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`.
+3. Run evaluations, publish measured results and a failure analysis, and document deployment in `ARCHITECTURE.md`. Add Hinglish and voice ordering after the checkout tests pass.
