@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { channel } from "node:diagnostics_channel";
 import { Allergen, Diet } from "../generated/prisma/enums.js";
 
 const planSchema = z.strictObject({
@@ -13,7 +14,7 @@ const planSchema = z.strictObject({
   minSpice: z.int().min(0).max(5).optional(),
   maxSpice: z.int().min(0).max(5).optional(),
 });
-export type Plan = z.infer<typeof planSchema>;
+export type Plan = z.infer<typeof planSchema> & { restaurant?: string };
 const words: Record<string, number> = {
   one: 1,
   two: 2,
@@ -84,8 +85,13 @@ const dietRank = { jain: 0, veg: 1, eggetarian: 2, nonveg: 3 };
 const lower = (a?: number, b?: number) =>
   a === undefined ? b : b === undefined ? a : Math.min(a, b);
 export function localPlan(message: string): Plan {
-  const s = message
-    .toLowerCase()
+  const raw = message.toLowerCase();
+  // A restaurant name may itself contain a dish ("Dosa House"). Keep the two searches separate.
+  const source = raw.match(
+    /\bfrom\s+([^,!?;.]+?)(?=\s+(?:under|within|for|without|in \d|please|and|whatever)\b|[,!?;.]|$)/,
+  );
+  const restaurant = source?.[1]?.trim();
+  const s = (source ? raw.replace(source[0], " ") : raw)
     .replace(/(\d),(?=\d{3}\b)/g, "$1")
     .replace(/[,!?.]/g, " ")
     .replace(/\s+/g, " ")
@@ -179,6 +185,8 @@ export function localPlan(message: string): Plan {
           ? "add"
           : "browse";
   const broad =
+    restaurant ||
+    (diet && /\b(food|meal|options?|dishes?)\b/.test(s)) ||
     light ||
     spicy ||
     amount ||
@@ -192,6 +200,7 @@ export function localPlan(message: string): Plan {
         ? "clarify"
         : intent,
     dish: swap && parts.length === 1 ? undefined : dish,
+    restaurant,
     target,
     quantity,
     diet,
@@ -203,6 +212,10 @@ export function localPlan(message: string): Plan {
   };
 }
 
+export const usageChannel = channel("twiggy.genie.usage");
+export const modelName = () =>
+  process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+
 // Gemini proposes a typed plan only. No identity, raw profile, tool results or approval IDs are sent.
 export async function planTurn(
   message: string,
@@ -212,6 +225,7 @@ export async function planTurn(
 ) {
   const local = localPlan(message);
   if (!key) return { plan: local, mode: "local" };
+  let usage: unknown;
   try {
     const { properties, required } = z.toJSONSchema(planSchema);
     const response = await send(
@@ -221,7 +235,7 @@ export async function planTurn(
         signal: AbortSignal.timeout(12000),
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
-          model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+          model: modelName(),
           store: false,
           input: JSON.stringify({ message, cartNames }),
           tools: [
@@ -243,6 +257,7 @@ export async function planTurn(
     );
     if (!response.ok) throw Error("Model unavailable");
     const data = await response.json();
+    usage = data.usage;
     const call = (data.steps ?? data.outputs)?.find(
       (part: { type: string; name: string }) =>
         part.type === "function_call" && part.name === "plan_meal",
@@ -253,7 +268,8 @@ export async function planTurn(
       intent: ["set", "remove", "swap"].includes(local.intent)
         ? local.intent
         : remote.intent,
-      dish: remote.dish ?? local.dish,
+      restaurant: local.restaurant,
+      dish: local.restaurant ? local.dish : (remote.dish ?? local.dish),
       quantity: local.quantity ?? remote.quantity,
       allergens: [
         ...new Set([...(remote.allergens ?? []), ...(local.allergens ?? [])]),
@@ -271,5 +287,8 @@ export async function planTurn(
     return { plan, mode: "gemini" };
   } catch {
     return { plan: local, mode: "fallback" };
+  } finally {
+    // Count attempted requests even on timeout, fallback or invalid model output.
+    usageChannel.publish(usage);
   }
 }

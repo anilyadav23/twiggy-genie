@@ -269,9 +269,28 @@ export async function respond(
     sort: restrictions.maxEtaMinutes ? "eta" : "rating",
   };
   let offers: Offer[];
-  if (cart.restaurant) {
+  let restaurant = cart.restaurant;
+  if (plan.restaurant) {
+    if (plan.restaurant.length > 100)
+      return "Which restaurant should I search for?";
+    if (restaurant && restaurant.name.toLowerCase() !== plan.restaurant)
+      return errors.RESTAURANT_MISMATCH!;
+    if (!restaurant) {
+      const found = await call("search_restaurants", {
+        ...filters,
+        q: plan.restaurant,
+      });
+      restaurant =
+        found.restaurants.find(
+          (r) => r.name.toLowerCase() === plan.restaurant,
+        ) ?? null;
+      if (!restaurant)
+        return "I couldn’t find a matching open restaurant with that name and your preferences. Which restaurant should I try instead?";
+    }
+  }
+  if (restaurant) {
     const menu = await call("get_menu", {
-      restaurantId: cart.restaurant.id,
+      restaurantId: restaurant.id,
       ...filters,
     });
     offers = menu.dishes
@@ -283,12 +302,23 @@ export async function respond(
       .slice(0, 3)
       .map((r) => ({ dish: r.topDish, restaurant: r.name }));
   }
-  if (!offers.length)
-    return cart.restaurant
-      ? "I couldn’t find a match at " +
-          cart.restaurant.name +
-          ". What else would you like to try?"
-      : "I couldn’t find a match for all your preferences. Which other dish should I look for?";
+  if (!offers.length) {
+    const restrictionsText = rules.extraAllergens.length
+      ? " I excluded dishes containing " +
+        rules.extraAllergens.map((a) => a.replaceAll("_", " ")).join(", ") +
+        "."
+      : "";
+    const quantity = plan.quantity ?? 1;
+    const price =
+      quantity > 1 ? " for " + quantity + " servings within ₹" + budget : "";
+    return (
+      "I couldn’t find a match" +
+      price +
+      "." +
+      restrictionsText +
+      " Which other dish should I look for?"
+    );
+  }
   if (plan.intent === "add" && offers[0])
     return addOffer(offers[0], plan, cart.version);
   state.suggestions = { offers, plan, version: cart.version };
