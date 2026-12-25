@@ -2,9 +2,9 @@
 
 Twiggy Genie is a food-ordering assistant for six Indian cities. The goal is to let someone order through Twiggy's own chat or an external MCP client with the same dietary, budget and checkout rules.
 
-**Implemented** — The Express API supports accounts, profiles, evaluation tokens, filtered restaurant search, menus, delivery estimates and persistent carts with dietary and budget checks. PostgreSQL stores the catalogue and customer data. Checkout, tracking, cancellation and the order simulator are available. All eight tools are available through the [MCP server](#mcp-server). Genie and the intent benchmark are planned.
+The [Genie web agent](#genie-web-agent) and external clients use the same eight [MCP tools](#mcp-server) for search, menus, carts, checkout, tracking and cancellation. Express handles authentication and profile settings. PostgreSQL stores the catalogue, carts, orders and checkout confirmations. All deliveries are simulated.
 
-## Run the commerce API
+## Run Twiggy and Genie
 
 Use Node.js 22.18+ and npm. From the repository root on Windows x64, run the following commands in PowerShell.
 
@@ -20,6 +20,27 @@ The optional Windows helper creates an ignored `.env` with a generated password 
 **Existing PostgreSQL or other platforms** — Run `npm ci`, copy `.env.example` to `.env` and set `DATABASE_URL` to a dedicated, empty PostgreSQL database. Skip `db:start` and `db:stop`. Run `npm run db:setup`, then `npm run dev`.
 
 `db:setup` generates the Prisma client, applies the [migrations](prisma/migrations) and runs the [seed](prisma/seed.ts). The seed downloads the v1 ZIP if absent, verifies the SHA-256 checksum and caches it in `.local/dataset.zip`. To seed offline, place the original archive there first. Run `npm run db:seed` to restore catalogue fields by ID without deleting users or orders. The two catalogue tables update in one transaction. The importer accepts spice levels 0–5 because the archive contains zeroes.
+
+Open [Genie](http://127.0.0.1:3000/) after the server starts. On an existing checkout, run `npm ci` to pick up the web dependencies. The development command builds the web app once and watches the server. For live UI changes, also run `npm run dev:web` and open the Vite URL it prints. Its API proxy expects port 3000.
+
+## Genie web agent
+
+With evaluation tokens enabled, a fresh tab starts with a demo profile in Bengaluru, vegetarian with a peanut exclusion and a ₹500 budget. Open the account menu to edit preferences, sign in or create an account. With `ENABLE_EVAL_TOKENS=false`, sign in or register first. The browser keeps the bearer token in session storage.
+
+Try “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian”. Expand the tool trace to see the restaurant search, cart update and preview. Try “make it two” to check the whole-cart limit. Review the cart again after an edit. For a different flow, clear the cart, ask “Show me spicy paneer”, choose a dish, then ask “swap the paneer for something less spicy”. The catalogue and current budget determine whether a replacement is available.
+
+### Model setup
+
+Without a key, local mode handles common dishes, quantities, exclusions, price, spice, delivery time and a few Hinglish phrases. It has a limited vocabulary. For [Gemini function calling](https://aistudio.google.com/docs/function-calling), set `GEMINI_API_KEY` in the ignored server `.env`, optionally change `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), then restart the server. Keep the key out of the browser. When enabled, the planner sends the current food request and cart dish names to Gemini. Avoid entering personal details in chat.
+
+Gemini can propose a typed `plan_meal` call. The server validates its arguments, combines them with locally detected restrictions and falls back to local mode on a timeout or invalid response. The chat header shows the mode. The model has no checkout or cancellation tool. The application streams tool activity and server-written replies. The [Genie tests](test/genie.test.ts) use mocked Gemini responses and a real local MCP connection. They do not require a paid API call.
+
+### Chat, cart and approval
+
+- Authenticated `POST /api/genie/chat` accepts a [typed turn](src/genie/protocol.ts) and streams server-sent events for tool activity, suggestions, cart changes, previews, order updates and reply text. The agent asks one question for ambiguous requests. The microphone fills the composer where browser speech recognition is supported.
+- The browser shows the restaurant, quantities, total, address and ETA before asking for approval. A separate “yes” or button click returns a one-use nonce for that preview. Any intervening turn invalidates it. Totals above ₹2,000 need another approval with a new nonce. MCP confirmation and challenge IDs stay on the server.
+- `GET /api/genie/state` reads the cart through MCP and the last ten order summaries from PostgreSQL. The cart also refreshes on focus and every 15 seconds while visible. `GET /api/genie/orders/:id/stream` checks `track_order` every two seconds and streams status through delivery or cancellation.
+- Suggestions and pending approvals live in memory per session for up to 30 idle minutes, subject to earlier session and quote expiry. A server restart requires a fresh preview. Run a single server instance until this state moves to shared storage.
 
 ## Authentication and profiles
 
@@ -59,7 +80,7 @@ npm test
 npm run build
 ```
 
-Use `npm start` to run the compiled API. The integration tests cover the catalogue, credentials, bearer expiry and revocation, profile isolation, validation, cart constraints, transactional checkout, tracking and cancellation. The 40 conversational intent cases require the future agent and are separate from these tests.
+Use `npm start` to serve the compiled API and web app. The integration tests cover the catalogue, credentials, bearer expiry and revocation, profile isolation, cart constraints, transactional checkout, tracking, cancellation, multi-turn chat and approval replay. The 40-case intent benchmark is separate and still pending.
 
 ## Restaurant search, menus and cart
 
@@ -168,7 +189,7 @@ If a dish fits, Genie should show the restaurant, dish, quantity, total and ETA,
 | FastAPI commerce and MCP service with a React frontend | Convenient for Python-based agent experiments and evaluations | API contracts must stay aligned across Python and TypeScript |
 | Independently deployed commerce, MCP and agent services | Scale and release each service separately | More network calls, credentials and failure modes to handle |
 
-**Selected approach** — Use TypeScript, Node.js, Express and PostgreSQL with Prisma. The official MCP TypeScript SDK exposes the commerce functions. The planned React chat will use these tools through a server-side client. Deploy one backend initially. Keep commerce responsible for business rules and database writes. Genie's server-side agent should call the same authenticated `/mcp` endpoint as external clients.
+**Selected approach** — TypeScript, Node.js, Express and PostgreSQL with Prisma. The React chat uses a server-side client built with the official MCP TypeScript SDK. It connects to the same authenticated `/mcp` endpoint as external clients. Commerce owns the business rules and database writes.
 
 ```text
 React chat + cart ──► Genie agent ───┐
@@ -242,5 +263,5 @@ Run all 40 cases end to end with fresh profiles. The dataset contains 13 distinc
 
 ## Remaining work
 
-1. Build streaming Genie chat, a readable tool trace and a live cart. Push simulated order updates over SSE from `PLACED` through `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`.
-2. Run evaluations, publish measured results and a failure analysis, and document deployment in `ARCHITECTURE.md`. Add Hinglish and voice ordering after the checkout tests pass.
+1. Run the intent benchmark and publish measured results with a failure analysis.
+2. Verify the live Gemini integration with a configured key, deploy the app and document deployment in `ARCHITECTURE.md`.

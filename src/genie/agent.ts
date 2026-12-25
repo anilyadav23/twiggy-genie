@@ -1,0 +1,310 @@
+import { randomUUID } from "node:crypto";
+import { narrow } from "../commerce/rules.js";
+import type { Approval, Cart, Emit, Offer, Turn } from "./protocol.js";
+import { type Call, ToolFailure } from "./bridge.js";
+import { planTurn, type Plan } from "./planner.js";
+
+type Suggestions = { offers: Offer[]; plan: Plan; version: number };
+type Pending = {
+  approval: Approval;
+  confirmationId: string;
+  challengeId?: string;
+};
+export type Conversation = {
+  pending?: Pending;
+  suggestions?: Suggestions;
+  orderId?: string;
+};
+const yes =
+  /^(yes|yes please|confirm|place order|place it|go ahead|haan)[!. ]*$/i;
+const names = ["first", "second", "third"];
+const errors: Record<string, string> = {
+  ALLERGEN_CONFLICT:
+    "That dish conflicts with an allergy. I left your cart unchanged.",
+  DIET_CONFLICT:
+    "That dish conflicts with your diet. I left your cart unchanged.",
+  BUDGET_EXCEEDED:
+    "That would exceed your cart budget. I left the quantities unchanged.",
+  ETA_EXCEEDED:
+    "That dish would arrive too late. Try a different dish or a longer delivery time.",
+  STALE_CART: "Your cart changed. Please check the latest items and try again.",
+  EMPTY_CART: "Your cart is empty. What would you like to add?",
+  RESTAURANT_CLOSED:
+    "That restaurant is closed. Which dish should I look for elsewhere?",
+  CANCELLATION_CLOSED:
+    "Preparation has already started, so this order can no longer be cancelled.",
+  RESTAURANT_MISMATCH:
+    "The cart can hold dishes from one restaurant. Clear it before switching.",
+  ORDER_NOT_FOUND: "I couldn’t find that order in your account.",
+};
+export function explain(error: unknown) {
+  if (error instanceof ToolFailure)
+    return (
+      errors[error.message] ??
+      (error.message.includes("CONFIRMATION")
+        ? "That approval is no longer valid. Review your cart again."
+        : "I couldn’t complete that request. Please check the cart before retrying.")
+    );
+  return "I lost contact with the ordering service. Check the cart and your orders before trying again.";
+}
+
+export async function respond(
+  input: Turn,
+  state: Conversation,
+  call: Call,
+  emit: Emit,
+): Promise<string> {
+  const pending = state.pending;
+  const previous = state.suggestions;
+  // Every new turn consumes the pending opportunity, including a rejection or an edit.
+  state.pending = undefined;
+  state.suggestions = undefined;
+  function ask(data: Pending) {
+    state.pending = data;
+    emit({ type: "approval", approval: data.approval });
+    return data.approval.extra
+      ? "Your total is above ₹2,000. Please confirm ₹" +
+          data.approval.total +
+          " once more."
+      : "Please review your cart. Should I place this order?";
+  }
+  async function preview() {
+    const q = await call("preview_order");
+    return ask({
+      confirmationId: q.confirmationId,
+      approval: {
+        nonce: randomUUID(),
+        total: q.total,
+        extra: false,
+        restaurant: q.restaurant?.name ?? "",
+        expiresAt: q.expiresAt,
+        address: q.delivery.address,
+        items: q.items,
+        etaMinutes: q.etaMinutes,
+      },
+    });
+  }
+  if (input.kind === "text" && yes.test(input.message)) {
+    if (!pending || input.nonce !== pending.approval.nonce)
+      return "There’s no active preview to approve. Review your cart first.";
+    const result = await call("place_order", {
+      confirmationId: pending.confirmationId,
+      confirmed: true,
+      challengeId: pending.challengeId,
+    });
+    if (result.status === "EXTRA_CONFIRMATION_REQUIRED")
+      return ask({
+        ...pending,
+        challengeId: result.challengeId,
+        approval: { ...pending.approval, extra: true, nonce: randomUUID() },
+      });
+    const order = await call("track_order", { orderId: result.orderId });
+    state.orderId = order.orderId;
+    emit({ type: "order", order });
+    await call("view_cart");
+    return (
+      "Order placed at " +
+      order.restaurant.name +
+      "! I’ll keep you updated here."
+    );
+  }
+  async function status(orderId: string, cancel = false) {
+    const order = await call(cancel ? "cancel_order" : "track_order", {
+      orderId,
+    });
+    state.orderId = order.orderId;
+    emit({ type: "order", order });
+    return (
+      "Your order is " + order.status.toLowerCase().replaceAll("_", " ") + "."
+    );
+  }
+  if (input.kind === "cancel") return status(input.orderId, true);
+  if (input.kind === "track") return status(input.orderId);
+  if (input.kind === "preview") return preview();
+  if (input.kind === "edit") {
+    const cart = await call("add_to_cart", {
+      action: input.quantity ? "set" : "remove",
+      dishId: input.dishId,
+      quantity: input.quantity || undefined,
+      expectedVersion: input.version,
+    });
+    return cart.items.length && cart.valid ? preview() : "I updated your cart.";
+  }
+  async function addOffer(offer: Offer, plan: Plan, version: number) {
+    await call("add_to_cart", {
+      dishId: offer.dish.id,
+      quantity: plan.quantity ?? 1,
+      expectedVersion: version,
+      constraints: limits(plan),
+    });
+    return preview();
+  }
+  const message =
+    input.kind === "text" ? input.message.trim().toLowerCase() : "";
+  if (
+    input.kind === "choose" ||
+    (/^(?:add |order |the )?(first|second|third|1|2|3)( one)?$/.test(message) &&
+      previous)
+  ) {
+    const offer =
+      input.kind === "choose"
+        ? previous?.offers.find((o) => o.dish.id === input.dishId)
+        : previous?.offers[
+            names.findIndex(
+              (n, i) => message.includes(n) || message.includes(String(i + 1)),
+            )
+          ];
+    if (!offer || !previous)
+      return "Those suggestions are out of date. What should I look for now?";
+    return addOffer(offer, previous.plan, previous.version);
+  }
+  if (
+    /^(no|no thanks|not now|stop|never mind|nevermind|cancel)[!. ]*$/.test(
+      message,
+    )
+  )
+    return "Okay, I haven’t placed an order.";
+  if (
+    /^(track|where is|status|order status|track my|cancel my order|cancel order)\b/.test(
+      message,
+    )
+  ) {
+    return state.orderId
+      ? status(state.orderId, /^cancel (my )?order[.! ]*$/.test(message))
+      : "I don’t see an order yet.";
+  }
+  if (
+    /^(checkout|preview|review( my)?( cart| order)?|place my order)[!. ]*$/.test(
+      message,
+    )
+  )
+    return preview();
+  if (/^(clear|empty) (the |my )?cart[!. ]*$/.test(message)) {
+    await call("add_to_cart", { action: "clear" });
+    return "Your cart is empty now.";
+  }
+  const cart = await call("view_cart");
+  if (/^(show|view|open)?\s*(my )?cart$/.test(message))
+    return cart.items.length
+      ? "Your cart totals ₹" + cart.total + "."
+      : "Your cart is empty.";
+  if (/\b(vegan|kosher|halal)\b/.test(message))
+    return "I can’t verify that requirement from this menu. I haven’t added anything.";
+  const { plan, mode } = await planTurn(
+    message,
+    cart.items.map((i) => i.dish.name),
+  );
+  emit({ type: "mode", mode });
+  if (plan.intent === "clarify")
+    return "What kind of dish or cuisine are you in the mood for?";
+  if ((plan.maxTotal ?? 1) <= 0 || (plan.quantity ?? 1) < 1)
+    return "What quantity and budget should I use?";
+  const rules = narrow(
+    {
+      requestedDiet: cart.rules.diet,
+      extraAllergens: cart.rules.allergens,
+      maxEtaMinutes: cart.rules.maxEtaMinutes,
+      maxTotal: cart.rules.maxTotal,
+    },
+    plan,
+  );
+  const restrictions = {
+    diet: rules.requestedDiet,
+    excludeAllergens: rules.extraAllergens,
+    maxEtaMinutes: rules.maxEtaMinutes ?? undefined,
+  };
+  if (["set", "swap", "remove"].includes(plan.intent)) {
+    const line = targetLine(cart, plan.target);
+    if (!line) return "Which dish would you like to change?";
+    if (plan.intent === "set" && !plan.quantity)
+      return "How many servings would you like?";
+    let replacementDishId: string | undefined;
+    if (plan.intent === "swap") {
+      const milder = /less spicy|milder|less spice/.test(message);
+      if (milder && !line.dish.spiceLevel)
+        return "That dish is already at the mildest spice level.";
+      const menu = await call("get_menu", {
+        restaurantId: line.dish.restaurantId,
+        q: plan.dish,
+        maxSpice: milder ? line.dish.spiceLevel - 1 : plan.maxSpice,
+        ...restrictions,
+        minSpice: plan.minSpice,
+        maxPrice: Math.floor(
+          ((rules.maxTotal ?? cart.rules.maxTotal) -
+            cart.total +
+            line.lineTotal) /
+            (plan.quantity ?? line.quantity),
+        ),
+      });
+      replacementDishId = menu.dishes.find(
+        (d) => !cart.items.some((i) => i.dish.id === d.id),
+      )?.id;
+      if (!replacementDishId)
+        return "I couldn’t find a suitable replacement here. I kept your original dish.";
+    }
+    const updated = await call("add_to_cart", {
+      action: plan.intent,
+      dishId: line.dish.id,
+      replacementDishId,
+      quantity: plan.intent === "remove" ? undefined : plan.quantity,
+      expectedVersion: cart.version,
+      constraints: plan.intent === "remove" ? undefined : limits(plan),
+    });
+    return updated.items.length && updated.valid
+      ? preview()
+      : "I updated your cart.";
+  }
+
+  const budget =
+    Math.min(cart.rules.maxTotal, plan.maxTotal ?? Infinity) - cart.total;
+  const maxPrice = Math.floor(budget / (plan.quantity ?? 1));
+  if (maxPrice < 1)
+    return "That would exceed your budget. Remove an item or reduce the quantity first.";
+  const filters = {
+    q: plan.dish,
+    ...restrictions,
+    maxPrice,
+    minSpice: plan.minSpice,
+    maxSpice: plan.maxSpice,
+    sort: restrictions.maxEtaMinutes ? "eta" : "rating",
+  };
+  let offers: Offer[];
+  if (cart.restaurant) {
+    const menu = await call("get_menu", {
+      restaurantId: cart.restaurant.id,
+      ...filters,
+    });
+    offers = menu.dishes
+      .slice(0, 3)
+      .map((dish) => ({ dish, restaurant: menu.restaurant.name }));
+  } else {
+    const { restaurants } = await call("search_restaurants", filters);
+    offers = restaurants
+      .slice(0, 3)
+      .map((r) => ({ dish: r.topDish, restaurant: r.name }));
+  }
+  if (!offers.length)
+    return cart.restaurant
+      ? "I couldn’t find a match at " +
+          cart.restaurant.name +
+          ". What else would you like to try?"
+      : "I couldn’t find a match for all your preferences. Which other dish should I look for?";
+  if (plan.intent === "add" && offers[0])
+    return addOffer(offers[0], plan, cart.version);
+  state.suggestions = { offers, plan, version: cart.version };
+  emit({ type: "offers", offers });
+  return offers.length === 1
+    ? "I found one option that fits. Tap Add to review it in your cart."
+    : "Here are a few options that fit your preferences. Which one would you like?";
+}
+function limits({ allergens, diet, maxTotal, maxEtaMinutes }: Plan) {
+  return { allergens, diet, maxTotal, maxEtaMinutes };
+}
+function targetLine(cart: Cart, target?: string) {
+  const matches = target
+    ? cart.items.filter((i) =>
+        i.dish.name.toLowerCase().includes(target.toLowerCase()),
+      )
+    : cart.items;
+  return matches.length === 1 ? matches[0] : undefined;
+}

@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { db, request, url, evalUser } from "./helpers.js";
+import { localPlan, planTurn } from "../src/genie/planner.js";
+import type { Event, Turn } from "../src/genie/protocol.js";
+delete process.env.GEMINI_API_KEY;
+async function chat(token: string, turn: Turn | string) {
+  const res = await fetch(url + "/api/genie/chat", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(
+      typeof turn === "string" ? { kind: "text", message: turn } : turn,
+    ),
+  });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") ?? "", /event-stream/);
+  const raw = await res.text();
+  assert.ok(
+    !raw.includes(token) &&
+      !raw.includes("confirmationId") &&
+      !raw.includes("challengeId"),
+  );
+  const events: Event[] = raw
+    .trim()
+    .split("\n\n")
+    .map((line) => JSON.parse(line.slice(6)));
+  assert.equal(events.at(-1)?.type, "done");
+  return {
+    events,
+    approval: events.find((e) => e.type === "approval")?.approval,
+    order: events.find((e) => e.type === "order")?.order,
+    offers: events.find((e) => e.type === "offers")?.offers,
+    text: events
+      .filter((e) => e.type === "text")
+      .map((e) => e.text)
+      .join(""),
+    error: events.find((e) => e.type === "error")?.message,
+    tools: events.filter((e) => e.type === "tool").map((t) => t.name),
+  };
+}
+test("chat streams the brief, rechecks budget and requires a fresh approval after edits", async () => {
+  const { token, user } = await evalUser("veg");
+  const initial = await chat(
+    token,
+    "order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian",
+  );
+  assert.ok(initial.approval, initial.error ?? initial.text);
+  assert.ok(initial.approval.total < 300);
+  assert.ok(initial.approval.etaMinutes! <= 30);
+  assert.ok(initial.approval.items[0]!.dish.spiceLevel >= 4);
+  assert.equal(initial.approval.items[0]!.dish.vegType, "veg");
+  assert.ok(!initial.approval.items[0]!.dish.allergens.includes("peanut"));
+  assert.deepEqual(
+    [...new Set(initial.tools)],
+    ["view_cart", "search_restaurants", "add_to_cart", "preview_order"],
+  );
+  assert.ok(initial.events.filter((e) => e.type === "text").length > 1);
+  const rejected = await chat(token, "make it two");
+  assert.match(rejected.error ?? "", /budget/);
+  const old = {
+    kind: "text" as const,
+    message: "yes",
+    nonce: initial.approval.nonce,
+  };
+  assert.equal((await chat(token, old)).order, undefined);
+  assert.equal(await db.order.count({ where: { userId: user.id } }), 0);
+  const review = await chat(token, { kind: "preview" });
+  const approved = { ...old, nonce: review.approval!.nonce };
+  const placed = await chat(token, approved);
+  assert.ok(placed.order);
+  assert.equal((await chat(token, approved)).order, undefined);
+  assert.equal(await db.order.count({ where: { userId: user.id } }), 1);
+  const tracked = await chat(token, {
+    kind: "track",
+    orderId: placed.order.orderId,
+  });
+  assert.equal(tracked.order?.orderId, placed.order.orderId);
+  assert.deepEqual([...new Set(tracked.tools)], ["track_order"]);
+  assert.equal(tracked.order?.restaurant.name, initial.approval.restaurant);
+  assert.equal(
+    (await chat(token, { kind: "cancel", orderId: placed.order.orderId })).order
+      ?.status,
+    "CANCELLED",
+  );
+});
+test("local planner handles allergen lists and formatted rupee amounts", () => {
+  const plan = localPlan(
+    "order dosa without milk, eggs or peanuts under ₹1,200",
+  );
+  assert.deepEqual(plan.allergens?.sort(), ["dairy", "egg", "peanut"]);
+  assert.equal(plan.dish, "dosa");
+  assert.equal(plan.maxTotal, 1199);
+  assert.deepEqual(localPlan("no nuts").allergens?.sort(), [
+    "peanut",
+    "tree_nut",
+  ]);
+});
+test("Genie supports one clarifying question, choosing, swapping and removal", async () => {
+  const { token } = await evalUser("veg");
+  await request("/api/profile", 200, { budget: 1000 }, token, "PATCH");
+  const ambiguous = await chat(token, "something nice");
+  assert.equal(ambiguous.text.match(/\?/g)?.length, 1);
+  assert.match((await chat(token, "make it two")).text, /Which dish/);
+  const choices = await chat(token, "Show me spicy paneer");
+  const offer = choices.offers![0]!;
+  const added = await chat(token, { kind: "choose", dishId: offer.dish.id });
+  assert.equal(added.approval?.items[0]?.dish.id, offer.dish.id);
+  const two = await chat(token, "make it two");
+  assert.equal(two.approval?.items[0]?.quantity, 2);
+  const swap = await chat(token, "swap the paneer for something less spicy");
+  assert.ok(swap.approval, swap.error ?? swap.text);
+  assert.ok(swap.approval.items[0]!.dish.spiceLevel < offer.dish.spiceLevel);
+  assert.equal(swap.approval.items[0]!.quantity, 2);
+  await chat(token, "clear my cart");
+  assert.equal((await request("/api/cart", 200, undefined, token)).total, 0);
+});
+test("approval cannot cross sessions and expensive orders need two separate turns", async () => {
+  const { token } = await evalUser("veg");
+  const other = await evalUser("veg");
+  await request("/api/profile", 200, { budget: 5000 }, token, "PATCH");
+  const { approval } = await chat(token, "order 10 masala dosas");
+  assert.ok(approval && approval.total > 2000);
+  const yes = { kind: "text" as const, message: "yes", nonce: approval.nonce };
+  assert.equal((await chat(other.token, yes)).order, undefined);
+  const second = await chat(token, yes);
+  assert.ok(second.approval?.extra);
+  assert.notEqual(approval.nonce, second.approval.nonce);
+  assert.ok(
+    (await chat(token, { ...yes, nonce: second.approval.nonce })).order,
+  );
+});
+test("Gemini function calls have bounded authority and an offline fallback", async () => {
+  const fake: typeof fetch = async (_url, options) => {
+    assert.equal(JSON.parse(String(options?.body)).tools[0].name, "plan_meal");
+    return Response.json({
+      steps: [
+        {
+          type: "function_call",
+          name: "plan_meal",
+          arguments: {
+            intent: "browse",
+            dish: "paneer",
+            maxTotal: 1000,
+            diet: "nonveg",
+          },
+        },
+      ],
+    });
+  };
+  const result = await planTurn(
+    "show me veg food without dairy under ₹300",
+    [],
+    "test",
+    fake,
+  );
+  assert.equal(result.mode, "gemini");
+  assert.equal(result.plan.dish, "paneer");
+  assert.equal(result.plan.maxTotal, 299);
+  assert.equal(result.plan.diet, "veg");
+  assert.deepEqual(result.plan.allergens, ["dairy"]);
+  const bad = await planTurn("something nice", [], "test", async () =>
+    Response.json({
+      steps: [
+        {
+          type: "function_call",
+          name: "place_order",
+          arguments: { confirmed: true },
+        },
+      ],
+    }),
+  );
+  assert.equal(bad.mode, "fallback");
+  assert.equal(bad.plan.intent, "clarify");
+  assert.equal(localPlan("order a light Jain lunch").diet, "jain");
+});
