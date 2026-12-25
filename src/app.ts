@@ -1,4 +1,5 @@
 import { commerceRoutes } from "./commerce/routes.js";
+import { mcpEndpoint } from "./mcp/http.js";
 import { CommerceError } from "./commerce/rules.js";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
@@ -23,6 +24,7 @@ export function createApp(db: PrismaClient) {
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
+  app.all("/mcp", ...mcpEndpoint(db));
   app.use(express.json({ limit: "16kb" }));
   app.use("/api", (_req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -147,13 +149,11 @@ export function createApp(db: PrismaClient) {
   });
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
     if (error instanceof CommerceError) {
-      res
-        .status(error.status)
-        .json({
-          error: error.message,
-          code: error.code,
-          details: error.details,
-        });
+      res.status(error.status).json({
+        error: error.message,
+        code: error.code,
+        details: error.details,
+      });
     } else if (error instanceof ZodError) {
       res.status(400).json({
         error: "Invalid request",

@@ -2,7 +2,7 @@
 
 Twiggy Genie is a food-ordering assistant for six Indian cities. The goal is to let someone order through Twiggy's own chat or an external MCP client with the same dietary, budget and checkout rules.
 
-**Implemented** — The Express API supports accounts, profiles, evaluation tokens, filtered restaurant search, menus, delivery estimates and persistent carts with dietary and budget checks. PostgreSQL stores the catalogue and customer data. Checkout, tracking, cancellation and the order simulator are available. MCP tools, Genie and the intent benchmark are planned.
+**Implemented** — The Express API supports accounts, profiles, evaluation tokens, filtered restaurant search, menus, delivery estimates and persistent carts with dietary and budget checks. PostgreSQL stores the catalogue and customer data. Checkout, tracking, cancellation and the order simulator are available. All eight tools are available through the [MCP server](#mcp-server). Genie and the intent benchmark are planned.
 
 ## Run the commerce API
 
@@ -168,7 +168,7 @@ If a dish fits, Genie should show the restaurant, dish, quantity, total and ETA,
 | FastAPI commerce and MCP service with a React frontend | Convenient for Python-based agent experiments and evaluations | API contracts must stay aligned across Python and TypeScript |
 | Independently deployed commerce, MCP and agent services | Scale and release each service separately | More network calls, credentials and failure modes to handle |
 
-**Selected approach** — Use TypeScript, Node.js, Express and PostgreSQL with Prisma. Add React and the official MCP TypeScript SDK in later phases. Deploy one backend initially. Keep commerce responsible for business rules and database writes. Genie's server-side agent should call the same authenticated `/mcp` endpoint as external clients.
+**Selected approach** — Use TypeScript, Node.js, Express and PostgreSQL with Prisma. The official MCP TypeScript SDK exposes the commerce functions. The planned React chat will use these tools through a server-side client. Deploy one backend initially. Keep commerce responsible for business rules and database writes. Genie's server-side agent should call the same authenticated `/mcp` endpoint as external clients.
 
 ```text
 React chat + cart ──► Genie agent ───┐
@@ -179,22 +179,50 @@ Profile and account API ──────────────────�
 
 Use a tool-calling model to interpret language and propose actions. A small state machine tracks the active item, cart version and pending approval. “Make it two” updates a single known item. With no clear item, ask “Which dish should I make two of?” A swap should validate the replacement before removing the original. Every edit requires a fresh preview.
 
-## Planned MCP contract
+## MCP server
 
-Serve Streamable HTTP at `/mcp` with typed input and output schemas. Derive the user from the bearer token for every call. Scope cart, confirmation and order queries to that user.
+The same Express process serves the [Streamable HTTP endpoint](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) at `http://127.0.0.1:3000/mcp`. Each POST uses its own [SDK server](src/mcp/tools.ts) and validates the bearer token before dispatch. There is no persistent MCP session ID. PostgreSQL holds the user's cart, confirmation and orders across requests and clients.
 
-| Tool | Responsibility |
+### Connect with MCP Inspector
+
+Start the API and run the [evaluation profile example](#try-an-evaluation-profile) to create a fresh user with `POST /api/eval/token`. Use the returned `token` as a bearer credential for two hours. A signup or login token works too. Never put the token in a URL, a tool argument or a committed config file.
+
+The following PowerShell commands use the [official Inspector CLI](https://github.com/modelcontextprotocol/inspector). Run them in the same shell as the evaluation example. They list the tools and make two read-only calls.
+
+```powershell
+function Invoke-TwiggyInspector {
+  npm.cmd exec --yes --package=@modelcontextprotocol/inspector@2.20.0 -- mcpdo --format json @args
+}
+$connection = Invoke-TwiggyInspector connect "$base/mcp" --transport http --header "Authorization: Bearer $($session.token)" | ConvertFrom-Json
+try {
+  Invoke-TwiggyInspector --connection $connection.name tools/list
+  Invoke-TwiggyInspector --connection $connection.name tools/call view_cart
+  Invoke-TwiggyInspector --connection $connection.name tools/call get_menu 'restaurantId:=R001'
+} finally {
+  Invoke-TwiggyInspector disconnect $connection.name
+}
+```
+
+For another client, select Streamable HTTP and set the `Authorization` header to `Bearer <token>`. The server accepts JSON responses over POST. A standalone GET or DELETE returns 405 after authentication. Browser clients must send an origin in `MCP_ALLOWED_ORIGINS`, a comma-separated list of exact origins. The defaults are the API's local URLs on port 3000. A server-side client can omit the Origin header. For remote access use a hosted HTTPS base URL, forward the Authorization header and configure the trusted browser origins. The repository defaults to loopback.
+
+### Tool arguments
+
+The table shows a simulated order for the Bengaluru vegetarian profile. The server publishes [input and output schemas](src/mcp/schemas.ts) through `tools/list`. Use native JSON numbers, booleans and arrays. Replace the sample IDs in angle brackets with values from the preceding results.
+
+| Tool | Example arguments |
 | --- | --- |
-| `search_restaurants` | Filter by city, cuisine, diet, price, rating and ETA using eligible dishes |
-| `get_menu` | Return structured dish facts with stable IDs, prices, spice levels and allergens |
-| `add_to_cart` | Validate the proposed cart and support quantity changes and swaps |
-| `view_cart` | Return current items, quantities, total and cart version |
-| `preview_order` | Recheck the cart and return a quote, expiry and confirmation ID |
-| `place_order` | Validate and consume the confirmation ID in the order transaction |
-| `track_order` | Return the authenticated user's order status and ETA |
-| `cancel_order` | Cancel an eligible order and stop further simulated transitions |
+| `search_restaurants` | `{"q":"dosa","veg":true,"excludeAllergens":["peanut"],"maxPrice":299,"minSpice":4,"maxEtaMinutes":30,"sort":"eta"}` |
+| `get_menu` | `{"restaurantId":"R085","q":"dosa","maxPrice":299,"minSpice":4,"maxEtaMinutes":30}` |
+| `add_to_cart` | `{"dishId":"D2114","quantity":1,"constraints":{"diet":"veg","allergens":["peanut"],"maxTotal":299,"maxEtaMinutes":30}}` |
+| `view_cart` | `{}` |
+| `preview_order` | `{}` |
+| `place_order` | `{"confirmationId":"<preview ID>","confirmed":true}` only after explicit user approval |
+| `track_order` | `{"orderId":"<order ID>"}` |
+| `cancel_order` | `{"orderId":"<order ID>"}` only when requested and still eligible |
 
-When the transport is available, use the [evaluation token](#try-an-evaluation-profile) in MCP Inspector with Streamable HTTP at `/mcp`. Start with `view_cart` to check isolation.
+Search filters apply to one call. Carry stricter order limits into `add_to_cart.constraints`. The default action adds a quantity. Use `action: "set"` with an absolute quantity, `"swap"` with the current `dishId` and a `replacementDishId`, `"remove"` with a `dishId`, or `"clear"` to empty the cart. Send the last cart version as `expectedVersion` to reject stale changes. Preview again after an edit.
+
+Successful calls return matching JSON in `structuredContent` and text. On a tool error, check `isError` and read the text for the failure. A successful `place_order` call with status `EXTRA_CONFIRMATION_REQUIRED` has **not placed an order**. Show the total and wait for a second approval, then resend the original arguments with the returned `challengeId`. The [MCP integration tests](test/mcp.test.ts) use a real HTTP client against an ephemeral port and a seeded development database.
 
 ## Checkout rules
 
@@ -214,6 +242,5 @@ Run all 40 cases end to end with fresh profiles. The dataset contains 13 distinc
 
 ## Remaining work
 
-1. Expose the eight MCP tools. Test with MCP Inspector, including stale confirmations, concurrent submissions, closed restaurants and direct calls that bypass chat.
-2. Build streaming Genie chat, a readable tool trace and a live cart. Push simulated order updates over SSE from `PLACED` through `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`.
-3. Run evaluations, publish measured results and a failure analysis, and document deployment in `ARCHITECTURE.md`. Add Hinglish and voice ordering after the checkout tests pass.
+1. Build streaming Genie chat, a readable tool trace and a live cart. Push simulated order updates over SSE from `PLACED` through `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`.
+2. Run evaluations, publish measured results and a failure analysis, and document deployment in `ARCHITECTURE.md`. Add Hinglish and voice ordering after the checkout tests pass.

@@ -41,7 +41,7 @@ export function newSession(isEval = false) {
   return { token, record: { tokenHash: digest(token), expiresAt } };
 }
 
-// Shared by HTTP today and the future MCP transport. A caller never supplies a user ID.
+// Shared by the HTTP API and MCP transport. A caller never supplies a user ID.
 export async function authenticate(
   db: PrismaClient,
   header: string | undefined,

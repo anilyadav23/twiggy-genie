@@ -70,4 +70,4 @@ async function evalUser(diet: string) {
   return { ...result, user };
 }
 
-export { db, request, evalUser, profile, created };
+export { db, request, evalUser, profile, created, url };
