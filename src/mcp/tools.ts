@@ -142,7 +142,8 @@ export function createMcpServer(db: PrismaClient, userId: string) {
       outputSchema: schema.searchOutput,
       annotations: readOnly,
     },
-    (args) => result(() => searchRestaurants(db, userId, filters(args))),
+    ({ includeDishes, ...args }) =>
+      result(() => searchRestaurants(db, userId, filters(args), includeDishes)),
   );
   server.registerTool(
     "get_menu",

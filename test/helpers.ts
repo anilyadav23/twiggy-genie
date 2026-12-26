@@ -5,6 +5,7 @@ import { createApp } from "../src/app.js";
 import { createDb } from "../src/db.js";
 import { authenticate } from "../src/auth.js";
 
+process.env.ENABLE_WEATHER = "false";
 const db = createDb();
 const server = createApp(db).listen(0, "127.0.0.1");
 const created = new Set<string>();

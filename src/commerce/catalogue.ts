@@ -110,6 +110,7 @@ export async function searchRestaurants(
   db: PrismaClient,
   userId: string,
   f: Filters,
+  includeDishes = false,
 ) {
   const { rules, results } = await catalogue(db, userId, f);
   const restaurants = results
@@ -119,6 +120,7 @@ export async function searchRestaurants(
       minPrice: Math.min(...dishes.map((d) => d.price)),
       minEtaMinutes: Math.min(...dishes.map((d) => d.etaMinutes)),
       topDish: dishes[0]!,
+      ...(includeDishes ? { dishes } : {}),
     }))
     .sort(
       (a, b) =>

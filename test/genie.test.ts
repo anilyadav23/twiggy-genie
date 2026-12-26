@@ -40,7 +40,9 @@ async function chat(token: string, turn: Turn | string) {
       .map((e) => e.text)
       .join(""),
     error: events.find((e) => e.type === "error")?.message,
-    tools: events.filter((e) => e.type === "tool").map((t) => t.name),
+    tools: events.flatMap((e) =>
+      e.type === "tool" && e.state === "running" ? [e.name] : [],
+    ),
   };
 }
 test("Hindi dictation and Roman Hinglish extract the same cap, exclusions, spice and ETA", () => {
@@ -199,6 +201,102 @@ test("approval cannot cross sessions and expensive orders need two separate turn
   assert.notEqual(approval.nonce, second.approval.nonce);
   assert.ok(
     (await chat(token, { ...yes, nonce: second.approval.nonce })).order,
+  );
+});
+test("memory only recalls delivered dishes in the current account and city, with live prices and restrictions", async () => {
+  const { token, user } = await evalUser("veg");
+  const { token: other } = await evalUser("veg");
+  const place = async (dishId: string) => {
+    await request("/api/cart/items", 200, { dishId }, token);
+    const { confirmationId } = await request(
+      "/api/orders/preview",
+      200,
+      {},
+      token,
+    );
+    return request(
+      "/api/orders/place",
+      201,
+      { confirmationId, confirmed: true },
+      token,
+    );
+  };
+  const cancelled = await place("D0001");
+  await request("/api/orders/" + cancelled.orderId + "/cancel", 200, {}, token);
+  await place("D0003");
+  assert.equal((await chat(token, "my usual")).offers, undefined);
+  await db.order.updateMany({
+    where: { userId: user.id, status: "PLACED" },
+    data: { status: "DELIVERED" },
+  });
+  const recall = await chat(token, "order my usual from Chaat Hub 1");
+  assert.equal(recall.offers?.length, 1, recall.error ?? recall.text);
+  assert.equal(recall.offers[0]!.dish.id, "D0003");
+  assert.equal(recall.offers[0]!.dish.price, 343);
+  assert.equal(recall.approval, undefined);
+  assert.equal((await request("/api/cart", 200, undefined, token)).total, 0);
+  assert.equal((await chat(other, "my usual")).offers, undefined);
+  assert.equal((await chat(token, "my usual under 300")).offers, undefined);
+  assert.equal((await chat(token, "my usual")).offers?.length, 1);
+  await request("/api/profile", 200, { allergens: ["gluten"] }, token, "PATCH");
+  assert.equal((await chat(token, "first")).approval, undefined);
+  assert.equal((await chat(token, "same as last time")).offers, undefined);
+  await request(
+    "/api/profile",
+    200,
+    { city: "Mumbai", address: "Test delivery", allergens: [] },
+    token,
+    "PATCH",
+  );
+  assert.match((await chat(token, "my usual")).text, /Mumbai/);
+});
+test("personalized recommendations are read-only until chosen and respect cart constraints", async () => {
+  const { token } = await evalUser("veg");
+  const response = await chat(
+    token,
+    "Suggest breakfast under 300 without dairy in 45 minutes",
+  );
+  assert.ok(response.offers?.length, response.error ?? response.text);
+  assert.equal(
+    response.events.find((e) => e.type === "offers")?.context?.meal,
+    "breakfast",
+  );
+  assert.equal(
+    response.events.find((e) => e.type === "offers")?.context?.weather,
+    null,
+  );
+  for (const { dish, reason } of response.offers) {
+    assert.ok(
+      reason &&
+        dish.price < 300 &&
+        dish.etaMinutes <= 45 &&
+        dish.vegType === "veg",
+    );
+    assert.ok(!dish.allergens.some((a) => a === "peanut" || a === "dairy"));
+  }
+  assert.deepEqual(response.tools, ["view_cart", "search_restaurants"]);
+  const picked = await chat(token, "first");
+  assert.equal(picked.approval?.items[0]!.dish.id, response.offers[0]!.dish.id);
+  assert.equal(picked.order, undefined);
+  assert.equal(
+    (await request("/api/cart", 200, undefined, token)).rules.maxTotal,
+    299,
+  );
+  const next = await chat(token, "Suggest dinner");
+  assert.deepEqual(next.tools, ["view_cart", "get_menu"]);
+  for (const { dish } of next.offers ?? []) {
+    assert.equal(dish.restaurantId, response.offers[0]!.dish.restaurantId);
+    assert.ok(dish.price + picked.approval!.total < 300);
+  }
+  await chat(token, "clear my cart");
+  await request("/api/cart/items", 200, { dishId: "D0001" }, token);
+  await request("/api/profile", 200, { budget: 700 }, token, "PATCH");
+  const full = await chat(token, "Suggest something for me");
+  assert.ok(full.offers?.length, full.error ?? full.text);
+  assert.ok(
+    full.offers.every(
+      (o) => o.dish.restaurantId === "R001" && o.dish.price <= 357,
+    ),
   );
 });
 test("Gemini function calls have bounded authority and an offline fallback", async () => {

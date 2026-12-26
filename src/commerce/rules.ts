@@ -108,7 +108,7 @@ export function dishIssue(
 }
 
 // Fixed v1 city centroids, including closed listings. Never infer a precise address.
-const centers: Record<City, [number, number]> = {
+export const centers: Record<City, [number, number]> = {
   Bengaluru: [12.96801, 77.5871],
   Chennai: [13.06893, 80.27467],
   Delhi: [28.62248, 77.21457],

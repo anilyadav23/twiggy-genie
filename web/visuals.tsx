@@ -1,5 +1,6 @@
 import React from "react";
-import { ArrowUpRight, Clock3, Wallet, Shuffle } from "lucide-react";
+import { ArrowUpRight, Clock3, Wallet, Sparkles, History } from "lucide-react";
+import { mealAt } from "../src/genie/meal";
 export function Brand() {
   return (
     <div className="brand">
@@ -71,6 +72,7 @@ const dishes = [
   ["Something sweet", "Show me desserts"],
 ];
 export function Welcome({ send }: { send: (s: string) => void }) {
+  const meal = mealAt();
   return (
     <div className="welcome">
       <img
@@ -97,6 +99,16 @@ export function Welcome({ send }: { send: (s: string) => void }) {
         ))}
       </div>
       <div className="flex flex-wrap justify-center gap-2.5 quick">
+        <button
+          className="mealPick"
+          onClick={() => send("Suggest something for me right now")}
+        >
+          <Sparkles size={16} />
+          {meal[0]!.toUpperCase() + meal.slice(1)} picks
+        </button>
+        <button onClick={() => send("Show me my usual")}>
+          <History size={16} /> My usual
+        </button>
         <button onClick={() => send("Show me something under ₹250")}>
           <Wallet size={16} />
           Under ₹250
@@ -104,10 +116,6 @@ export function Welcome({ send }: { send: (s: string) => void }) {
         <button onClick={() => send("Find a meal in 30 minutes")}>
           <Clock3 size={16} />
           In 30 minutes
-        </button>
-        <button onClick={() => send("Surprise me")}>
-          <Shuffle size={16} />
-          Surprise me
         </button>
       </div>
     </div>

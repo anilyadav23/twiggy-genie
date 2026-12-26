@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { narrow } from "../commerce/rules.js";
+import { dishIssue, narrow } from "../commerce/rules.js";
 import type { Approval, Cart, Emit, Offer, Turn } from "./protocol.js";
 import { type Call, ToolFailure } from "./bridge.js";
-import { planTurn, type Plan } from "./planner.js";
+import { localPlan, planTurn, type Plan } from "./planner.js";
+import {
+  mealFor,
+  rankOffers,
+  requestKind,
+  type Context,
+  type RequestKind,
+  type Candidate,
+} from "./suggestions.js";
 import { command, isHinglish } from "./hinglish.js";
 
 type Suggestions = { offers: Offer[]; plan: Plan; version: number };
@@ -69,6 +77,7 @@ export async function respond(
   state: Conversation,
   call: Call,
   emit: Emit,
+  contextFor: (kind: RequestKind) => Promise<Context>,
 ): Promise<string> {
   const pending = state.pending;
   const previous = state.suggestions;
@@ -236,10 +245,26 @@ export async function respond(
       : "Your cart is empty.";
   if (/\b(vegan|kosher|halal)\b/.test(message))
     return "I can’t verify that requirement from this menu. I haven’t added anything.";
-  const { plan, mode } = await planTurn(
-    message,
-    cart.items.map((i) => i.dish.name),
-  );
+  // Keep past orders, weather and personal ranking out of the model. Memory
+  // requests only offer choices, even when phrased as "order my usual".
+  const kind = requestKind(message.replace(/[?!]+$/, ""));
+  const { plan, mode } = kind
+    ? {
+        plan: {
+          ...localPlan(
+            message.replace(
+              /\bfrom (?:my )?(past orders|order history|last time)\b/g,
+              "",
+            ),
+          ),
+          intent: "browse" as const,
+        },
+        mode: "local" as const,
+      }
+    : await planTurn(
+        message,
+        cart.items.map((i) => i.dish.name),
+      );
   emit({ type: "mode", mode });
   if (plan.intent === "clarify")
     return hi
@@ -321,6 +346,19 @@ export async function respond(
   };
   let offers: Offer[];
   let restaurant = cart.restaurant;
+  if (
+    kind &&
+    (!cart.valid ||
+      (rules.maxEtaMinutes !== null &&
+        (cart.etaMinutes ?? 0) > rules.maxEtaMinutes) ||
+      cart.items.some((i) =>
+        dishIssue(i.dish, {
+          diet: rules.requestedDiet ?? cart.rules.diet,
+          allergens: rules.extraAllergens,
+        }),
+      ))
+  )
+    return "Please review the items already in your cart before asking for more suggestions.";
   if (plan.restaurant) {
     if (plan.restaurant.length > 100)
       return "Which restaurant should I search for?";
@@ -339,7 +377,70 @@ export async function respond(
         return "I couldn’t find a matching open restaurant with that name and your preferences. Which restaurant should I try instead?";
     }
   }
-  if (restaurant) {
+  if (kind) {
+    const candidates: Candidate[] = [];
+    if (restaurant) {
+      const menu = await call("get_menu", {
+        restaurantId: restaurant.id,
+        ...filters,
+      });
+      for (const dish of menu.dishes)
+        candidates.push({
+          dish,
+          restaurant: menu.restaurant.name,
+          cuisine: menu.restaurant.cuisine,
+        });
+    } else {
+      const result = await call("search_restaurants", {
+        ...filters,
+        includeDishes: true,
+      });
+      for (const r of result.restaurants)
+        for (const dish of r.dishes ?? [r.topDish])
+          candidates.push({ dish, restaurant: r.name, cuisine: r.cuisine });
+    }
+    const context = await contextFor(kind);
+    const meal = mealFor(message);
+    const counts = new Map(cart.items.map((i) => [i.dish.id, i.quantity]));
+    offers = rankOffers(
+      candidates.filter(
+        (c) => (counts.get(c.dish.id) ?? 0) + (plan.quantity ?? 1) <= 99,
+      ),
+      context,
+      kind,
+      meal,
+    );
+    if (kind !== "suggest" && !offers.length) {
+      if (!context.past.length)
+        return hi
+          ? "Is shehar mein abhi koi delivery nahi hui. “Kuch suggest karo” bolkar dekhiye."
+          : "I don’t have a delivered order for you in " +
+              context.city +
+              " yet. Try “Suggest something for " +
+              meal +
+              "”.";
+      return "None of those past dishes fit the current menu, cart and preferences. Try “Suggest something for me”.";
+    }
+    if (offers.length) {
+      state.suggestions = { offers, plan, version: cart.version };
+      emit({
+        type: "offers",
+        offers,
+        context:
+          kind === "suggest"
+            ? { city: context.city, meal, weather: context.weather }
+            : undefined,
+      });
+      if (hi) return "Yeh aapke liye options hain. Kaunsa add karoon?";
+      if (kind === "last")
+        return "Here’s what’s available from your last delivery. Which dish would you like?";
+      if (kind === "usual")
+        return offers.length === 1
+          ? "You’ve ordered this before. Tap Add to review it again."
+          : "These are dishes you’ve ordered before. Which would you like again?";
+      return "Here are my picks for " + meal + ". Which would you like to add?";
+    }
+  } else if (restaurant) {
     const menu = await call("get_menu", {
       restaurantId: restaurant.id,
       ...filters,

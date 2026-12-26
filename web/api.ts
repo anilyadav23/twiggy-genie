@@ -3,6 +3,7 @@ import type {
   Order,
   Event,
   Offer,
+  SuggestionContext,
   Approval,
   ToolEvent,
 } from "../src/genie/protocol.js";
@@ -35,6 +36,7 @@ export type Entry = {
   tools: ToolEvent[];
   approval?: Approval;
   offers?: Offer[];
+  context?: SuggestionContext;
   order?: Order;
   error?: boolean;
 };

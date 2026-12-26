@@ -15,7 +15,7 @@ const allergens = z.array(z.enum(Allergen)).max(30);
 const term = z.string().trim().min(1).max(100).toLowerCase();
 const diet = z.enum(Diet);
 
-export const searchInput = z.strictObject({
+const commonFilters = z.strictObject({
   q: term.optional().describe("Restaurant, cuisine or dish name"),
   cuisine: term.optional(),
   veg: z
@@ -35,7 +35,15 @@ export const searchInput = z.strictObject({
   maxEtaMinutes: z.int().positive().optional(),
   sort: z.enum(["rating", "price", "eta"]).default("rating"),
 });
-export const menuInput = searchInput.extend({ restaurantId });
+export const searchInput = commonFilters.extend({
+  includeDishes: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include all currently eligible dishes for ranking. Omit for a compact response.",
+    ),
+});
+export const menuInput = commonFilters.extend({ restaurantId });
 export const cartInput = z.strictObject({
   action: z.enum(["add", "set", "swap", "remove", "clear"]).default("add"),
   dishId: dishId
@@ -102,6 +110,7 @@ export const searchOutput = z.strictObject({
       minPrice: money,
       minEtaMinutes: z.int().positive(),
       topDish: dish,
+      dishes: z.array(dish).optional(),
     }),
   ),
 });

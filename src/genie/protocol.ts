@@ -3,7 +3,12 @@ import type * as schema from "../mcp/schemas.js";
 export type Cart = z.infer<typeof schema.cartOutput>;
 export type Dish = Cart["items"][number]["dish"];
 export type Order = z.infer<typeof schema.receipt>;
-export type Offer = { dish: Dish; restaurant: string };
+export type Offer = { dish: Dish; restaurant: string; reason?: string };
+export type SuggestionContext = {
+  city: string;
+  meal: string;
+  weather: { temperature: number; rainy: boolean } | null;
+};
 export type Approval = {
   version: number;
   nonce: string;
@@ -48,7 +53,7 @@ export type Event =
   | { type: "text"; text: string }
   | { type: "mode"; mode: string }
   | { type: "cart"; cart: Cart }
-  | { type: "offers"; offers: Offer[] }
+  | { type: "offers"; offers: Offer[]; context?: SuggestionContext }
   | { type: "approval"; approval: Approval }
   | { type: "order"; order: Order }
   | { type: "done" }

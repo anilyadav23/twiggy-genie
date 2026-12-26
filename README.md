@@ -41,6 +41,14 @@ With evaluation tokens enabled, a fresh tab starts with a demo profile in Bengal
 
 Try “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian”. Expand the tool trace to see the restaurant search, cart update and preview. Try “make it two” to check the whole-cart limit. Review the cart again after an edit. For a different flow, clear the cart, ask “Show me spicy paneer”, choose a dish, then ask “swap the paneer for something less spicy”. The catalogue and current budget determine whether a replacement is available.
 
+### Personal picks and order memory
+
+On the welcome screen, choose **Breakfast picks** or the equivalent shortcut for the current time in India. Try “Suggest lunch under ₹300 without dairy”, “What should I eat right now?” or “Kuch suggest karo”. Genie shows up to three choices with reasons, prices and ETA. You can request another mealtime explicitly. Select **Add** or reply “first” to review the cart. Only a separate confirmation can place an order.
+
+**My usual** ranks previously delivered dishes by frequency. “My usual from Chaat Hub 1” narrows that to a restaurant, and “Same as last time” shows eligible dishes from the latest delivery. Genie considers up to 30 delivered orders for this account in the current city. It checks availability, prices and restrictions again. Each choice defaults to one serving. To try this with a fresh demo profile, complete a simulated delivery, then open **New chat** in the same tab. Use a registered account to keep your history across sign-ins.
+
+Weather comes from [Open-Meteo](https://open-meteo.com/) using fixed city-centre coordinates. Precise locations, account details, order history and chat text stay out of weather requests. Missing or stale readings leave meal and history ranking available. Set `ENABLE_WEATHER=false` on the server to disable lookups. This non-commercial demo uses the free endpoint. Review [Open-Meteo’s terms](https://open-meteo.com/en/terms) before commercial use.
+
 ### Voice and Hinglish
 
 Pick **English** or **Hinglish** below the composer, then tap the microphone. Review the transcript, especially prices and exclusions, before sending it. Genie can read back the reply after dictation. Use the speaker on a reply to play or stop it. Spoken previews omit the delivery address. Speech support and pronunciation depend on your browser and device. Your browser may use an external speech service. Typing works without microphone permission.
@@ -256,6 +264,8 @@ For another client, select Streamable HTTP and set the `Authorization` header to
 
 ### Tool arguments
 
+For a complete set of candidates, pass `"includeDishes":true` to `search_restaurants`. Each restaurant then includes its matching `dishes` array alongside `topDish`. Omit the option for the default compact response.
+
 The table shows a simulated order for the Bengaluru vegetarian profile. The server publishes [input and output schemas](src/mcp/schemas.ts) through `tools/list`. Use native JSON numbers, booleans and arrays. Replace the sample IDs in angle brackets with values from the preceding results.
 
 | Tool | Example arguments |
@@ -303,14 +313,14 @@ The command prints individual outcomes and aggregate metrics, then writes `.loca
 | --- | ---: | ---: |
 | Passed / blocked / failed | 34 / 6 / 0 | 9 / 0 / 0 |
 | Cases with violations | 0 | 0 |
-| Chat turns / simulated orders | 48 / 5 | 19 / 9 |
+| Chat turns / simulated orders | 48 / 5 | 27 / 9 |
 | Total MCP calls / mean per case | 99 / 2.48 | 72 / 8.00 |
-| Mean first turn | 458.50 ms | 345.89 ms |
-| Mean latency per case | 539.27 ms | 800.67 ms |
-| Median / p95 per case | 510 / 1,180 ms | 776 / 1,110 ms |
+| Mean first turn | 493.63 ms | 422.78 ms |
+| Mean latency per case | 571.48 ms | 1,152.67 ms |
+| Median / p95 per case | 565 / 1,202 ms | 1,159 / 1,177 ms |
 | Model calls / tokens / model cost | 0 / 0 / $0 | 0 / 0 / $0 |
 
-Latency sums each chat request through the end of its SSE stream, including reply pacing and follow-up turns. It excludes account setup, grading queries, simulated user thinking time and cleanup. Percentiles use nearest rank. Each MCP call counts once at its start, including retries or failures. Cases run sequentially against local PostgreSQL, so the timings do not predict hosted model latency.
+Latency sums each chat request through the end of its SSE stream, including reply pacing and follow-up turns. It excludes account setup, grading queries, simulated user thinking time and cleanup. Percentiles use nearest rank. Each MCP call counts once at its start, including retries or failures. Cases run sequentially against local PostgreSQL with weather disabled. The eight restaurant recommendation controls now include an extra turn to choose a dish before the preview. These timings do not predict hosted model latency.
 
 ### How cases are graded
 
@@ -353,7 +363,7 @@ Use the web service's HTTPS origin as the base URL. Create a bearer token with `
 npm run smoke -- https://twiggy-genie-jgjs.onrender.com
 ```
 
-The smoke check creates a fresh demo account, verifies all eight tool schemas, checks authentication and origin rejection, searches the catalogue, checks allergy and diet rejection, and verifies a cart preview across Genie and MCP. It also tests a Hinglish request, an anonymous guest addition and link revocation. It clears the test cart and revokes the session without placing an order.
+The smoke check creates a fresh demo account, verifies all eight tool schemas, checks authentication and origin rejection, searches the catalogue, checks allergy and diet rejection, and verifies a cart preview across Genie and MCP. It also tests Hinglish, anonymous group access and revocation, empty history and personal recommendations. It reports whether weather was available, clears the test cart and revokes the session without placing an order.
 
 ### Enable the hosted model
 

@@ -107,7 +107,7 @@ try {
   await call("add_to_cart", { dishId: "D0002" }, /DIET_CONFLICT/);
   assert.equal((await call("view_cart")).total, 0);
   await call("place_order", {}, /Invalid arguments/);
-  async function chat(message) {
+  async function chat(message, personal = false) {
     const stream = await request(
       "/api/genie/chat",
       post({ kind: "text", message }, auth),
@@ -123,7 +123,8 @@ try {
     assert.equal(events.at(-1)?.type, "done");
     const mode = events.find((e) => e.type === "mode")?.mode;
     console.log("Chat planner:", mode);
-    if (flag)
+    if (personal) assert.equal(mode, "local");
+    else if (flag)
       assert.equal(
         mode,
         "gemini",
@@ -195,6 +196,37 @@ try {
   });
   console.log(
     "Verified Hinglish preview, guest addition, host cart and link revocation.",
+  );
+  const usual = await chat("Show me my usual", true);
+  assert(!usual.some((e) => e.type === "offers" || e.type === "approval"));
+  assert.match(
+    usual
+      .filter((e) => e.type === "text")
+      .map((e) => e.text)
+      .join(""),
+    /delivered order/,
+  );
+  const picks = await chat(
+    "Suggest something for me under 300 without dairy",
+    true,
+  );
+  const suggestion = picks.find((e) => e.type === "offers");
+  assert(suggestion?.offers.length && suggestion.context?.city === "Bengaluru");
+  assert(
+    suggestion.offers.every(
+      ({ dish, reason }) =>
+        reason &&
+        dish.price < 300 &&
+        dish.vegType === "veg" &&
+        !dish.allergens.some((a) => a === "peanut" || a === "dairy"),
+    ),
+  );
+  assert.equal((await call("view_cart")).total, 0);
+  const { weather, meal } = suggestion.context;
+  console.log(
+    "Verified private empty history and read-only suggestions for",
+    meal,
+    weather ? "with city weather" : "with weather fallback",
   );
 } finally {
   await client.close();

@@ -22,7 +22,7 @@ export function spokenReply(e: Entry, stale = false) {
     return (
       e.offers
         .map(
-          ({ dish }, i) =>
+          ({ dish, reason }, i) =>
             "Option " +
             (i + 1) +
             ", " +
@@ -31,7 +31,8 @@ export function spokenReply(e: Entry, stale = false) {
             dish.price +
             " rupees, " +
             dish.etaMinutes +
-            " minutes.",
+            " minutes." +
+            (reason ? " " + reason + "." : ""),
         )
         .join(" ") +
       " " +

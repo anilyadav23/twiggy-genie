@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { type Conversation, respond, explain } from "./agent.js";
 import { withTools } from "./bridge.js";
+import { readContext } from "./suggestions.js";
 import { turnInput, type Emit } from "./protocol.js";
 
 function stream(res: Response): Emit {
@@ -96,7 +97,9 @@ export function genieRoutes(db: PrismaClient) {
         )?.id;
       }
       const answer = await withTools(req, emit, (call) =>
-        respond(input, session.state, call, emit),
+        respond(input, session.state, call, emit, (kind) =>
+          readContext(db, res.locals.session.userId, kind),
+        ),
       );
       for (const text of answer.match(/\S+\s*/g) ?? []) {
         if (res.destroyed) break;

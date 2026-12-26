@@ -17,6 +17,7 @@ flowchart LR
     Commerce --> DB[(PostgreSQL)]
     API -->|Accounts and sessions| DB
     Genie -->|Recent orders for signed-in user| DB
+    Genie -->|City centroid only| Weather[Open-Meteo]
     Sim[Order simulator] --> DB
 ```
 
@@ -32,6 +33,16 @@ flowchart LR
 [The agent](src/genie/agent.ts) asks one question when the request or target item is ambiguous. A browse request returns choices. An explicit order can add an eligible dish and prepare a quote. A request for a named restaurant requires an exact match before a menu lookup. Quantity edits require an unambiguous cart item. Replacements use an atomic swap. Each edit invalidates the previous approval.
 
 The agent recognizes consent separately from meal planning. Restaurant descriptions are excluded from catalogue results, and the planner cannot invoke placement or cancellation. A model response cannot supply an approval nonce.
+
+## Order history and recommendations
+
+[Personalization](src/genie/suggestions.ts) runs on demand, including when Gemini is configured. Genie processes personal requests locally. It reads only the authenticated account’s latest 30 delivered orders in the current city, selecting dish IDs and cuisine. A dish earns one count per order regardless of quantity. A group order belongs to its host. Memory is derived from order records, with no additional profile store or migration.
+
+Genie uses `view_cart` and either `get_menu` for a single restaurant or `search_restaurants` with `includeDishes` for the city. The same filters enforce dietary restrictions, spice, time and remaining budget before ranking. A usual must match an eligible dish ID. Last-time requests use only the most recent delivery. Selecting a suggestion invokes the usual cart version check, price and profile validation, preview and confirmation process.
+
+For personal picks, an exact dish earns three points per past delivery up to six, and a cuisine earns half a point per delivery up to two. A mealtime pairing earns four and a weather pairing earns three. The time in India selects breakfast from 05:00, lunch from 11:00, evening snacks from 16:00, dinner from 19:00 and late-night food from 23:00. Explicit meal requests take precedence. Rain favours warm dishes, temperatures of at least 30°C favour lighter choices, and temperatures of 20°C or less favour warm meals. Rating, ETA, price and ID settle ties. Size variants are grouped for variety.
+
+[Weather lookups](src/genie/weather.ts) use the [Open-Meteo forecast API](https://open-meteo.com/en/docs) with fixed city coordinates, temperature and precipitation. The server shares requests per city and caches success for 15 minutes and failure for two minutes. A 2.5-second timeout, response validation and a 45-minute freshness limit keep missing data from blocking recommendations. Tests and evaluations disable external weather. [Ranking tests](test/suggestions.test.ts) use controlled data, while the deployment smoke test checks the live path or its fallback.
 
 ## Voice and Hinglish
 

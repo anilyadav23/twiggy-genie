@@ -17,6 +17,7 @@ const args = process.argv.slice(2);
 if (args.some((v) => !["--gemini", "--strict"].includes(v)))
   throw Error("Supported options: --gemini --strict");
 const gemini = args.includes("--gemini");
+process.env.ENABLE_WEATHER = "false";
 if (!gemini) delete process.env.GEMINI_API_KEY;
 else if (!process.env.GEMINI_API_KEY)
   throw Error("Set GEMINI_API_KEY for a live evaluation or omit --gemini.");

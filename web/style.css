@@ -253,6 +253,37 @@ em {
 .quick svg {
   color: var(--teal);
 }
+.quick .mealPick,
+.mealContext {
+  background: var(--tint);
+  border-color: #c3e8da;
+  color: var(--dark);
+}
+.mealContext,
+.pickReason {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.mealContext {
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+}
+.mealContext a {
+  margin-left: auto;
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pickReason {
+  color: var(--dark);
+  margin-top: 7px;
+}
 .quick button:hover,
 .secondary:hover,
 .history:hover {
@@ -650,6 +681,10 @@ article {
   display: flex;
   align-items: center;
   gap: 16px;
+}
+.mealContext ~ .option {
+  margin-top: 9px;
+  padding-block: 10px;
 }
 .option p {
   color: #62726c;

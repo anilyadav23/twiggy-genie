@@ -15,6 +15,10 @@ import {
   Volume2,
   Square,
   Languages,
+  CloudRain,
+  Thermometer,
+  Clock,
+  Sparkles,
 } from "lucide-react";
 import type { Entry } from "./api";
 import type { Send } from "./panels";
@@ -162,7 +166,40 @@ export function Message({
         <div className={e.error ? "error" : "reply"}>
           {e.text || (active && <span className="thinking">Thinking…</span>)}
         </div>
-        {e.offers?.map(({ dish: d, restaurant: r }) => (
+        {e.context && (
+          <div className="mealContext">
+            {e.context.weather ? (
+              e.context.weather.rainy ? (
+                <CloudRain size={16} />
+              ) : (
+                <Thermometer size={16} />
+              )
+            ) : (
+              <Clock size={16} />
+            )}
+            <span>
+              {e.context.city} · {e.context.meal}
+            </span>
+            {e.context.weather ? (
+              <>
+                <span>
+                  {Math.round(e.context.weather.temperature)}°C
+                  {e.context.weather.rainy ? " · Rain" : ""}
+                </span>
+                <a
+                  href="https://open-meteo.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open-Meteo
+                </a>
+              </>
+            ) : (
+              <span>Weather unavailable</span>
+            )}
+          </div>
+        )}
+        {e.offers?.map(({ dish: d, restaurant: r, reason }) => (
           <div key={d.id} className="option">
             <div className="grow">
               <b>
@@ -177,6 +214,11 @@ export function Message({
                 Listed allergens ·{" "}
                 {d.allergens.join(", ").replaceAll("_", " ") || "None"}
               </small>
+              {reason && (
+                <div className="pickReason">
+                  <Sparkles size={14} /> {reason}
+                </div>
+              )}
             </div>
             <b>₹{d.price}</b>
             {last && (

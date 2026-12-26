@@ -163,7 +163,17 @@ function App() {
   }, [watch]);
   useEffect(() => {
     const view = scroll.current;
-    if (view) view.scrollTop = view.scrollHeight;
+    if (!view) return;
+    // Keep the reason and city weather visible above a tall list of picks.
+    const reply = entries.at(-1)?.offers?.some((o) => o.reason)
+      ? view.querySelector("article:last-child .reply")
+      : null;
+    if (reply) {
+      view.scrollTop +=
+        reply.getBoundingClientRect().top -
+        view.getBoundingClientRect().top -
+        8;
+    } else view.scrollTop = view.scrollHeight;
   }, [entries, busy]);
   const send: Send = async (turn, label) => {
     if (lock.current || !profile) return;
@@ -207,7 +217,7 @@ function App() {
             setCart(event.cart);
             break;
           case "offers":
-            patch({ offers: event.offers });
+            patch({ offers: event.offers, context: event.context });
             break;
           case "approval":
             patch({ approval: event.approval });
