@@ -1,5 +1,17 @@
 # Twiggy Genie
 
+[Open Genie](https://twiggy-genie-jgjs.onrender.com/) · [Health check](https://twiggy-genie-jgjs.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Evaluation results](eval/results.md)
+
+**Public MCP endpoint** — `https://twiggy-genie-jgjs.onrender.com/mcp` over Streamable HTTP. The demo uses the local planner and simulated orders. The free database is scheduled to expire on January 25, 2027. If the service is asleep, open the health check and wait for `{"status":"ok"}`.
+
+Create a fresh demo user from a terminal. Copy only the returned `token` value into the MCP client's bearer token field. Treat it as a password and keep it out of shared logs.
+
+```sh
+curl -sS -X POST https://twiggy-genie-jgjs.onrender.com/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
 Twiggy Genie is a food-ordering assistant for six Indian cities. The goal is to let someone order through Twiggy's own chat or an external MCP client with the same dietary, budget and checkout rules.
 
 The [Genie web agent](#genie-web-agent) and external clients use the same eight [MCP tools](#mcp-server) for search, menus, carts, checkout, tracking and cancellation. Express handles authentication and profile settings. PostgreSQL stores the catalogue, carts, orders and checkout confirmations. All deliveries are simulated.
@@ -61,6 +73,8 @@ Passwords must be 12–128 characters. The API uses salted scrypt password hashe
 Use `veg`, `jain`, `eggetarian` or `nonveg` for diet. Budget is a positive integer in rupees, defaulting to ₹500. The catalogue allergen keys are `dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy` and `tree_nut`. Unrecognised allergens produce a validation error.
 
 ### Try an evaluation profile
+
+For the public demo, replace the local `$base` below with `https://twiggy-genie-jgjs.onrender.com`. The Inspector examples use the same variable.
 
 ```powershell
 $base = 'http://127.0.0.1:3000'
@@ -322,11 +336,11 @@ Build with `npm ci --include=dev && npm run build && npm run db:cache`. Start wi
 Use the web service's HTTPS origin as the base URL. Create a bearer token with `POST /api/eval/token` following [the example](#try-an-evaluation-profile), then connect a Streamable HTTP client to `/mcp` with `Authorization: Bearer <token>`. For browser clients, list exact trusted origins in `MCP_ALLOWED_ORIGINS`. Its Render default is the service URL. Leave `ENABLE_EVAL_TOKENS=true` during assessment.
 
 ```sh
-npm run smoke -- https://YOUR-SERVICE.onrender.com
+npm run smoke -- https://twiggy-genie-jgjs.onrender.com
 ```
 
 The smoke check creates a fresh demo account, verifies all eight tool schemas, checks authentication and origin rejection, searches the catalogue, checks allergy and diet rejection, and verifies a cart preview across Genie and MCP. It clears the test cart and revokes the session without placing an order.
 
 ### Enable the hosted model
 
-The deployment defaults to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://YOUR-SERVICE.onrender.com --gemini` to require a validated Gemini plan. A missing key or fallback fails this check. This sends one test request to Gemini and can incur a charge.
+The deployment defaults to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://twiggy-genie-jgjs.onrender.com --gemini` to require a validated Gemini plan. A missing key or fallback fails this check. This sends one test request to Gemini and can incur a charge.
