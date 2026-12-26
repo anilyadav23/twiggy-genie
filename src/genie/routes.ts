@@ -6,6 +6,7 @@ import { type Conversation, respond, explain } from "./agent.js";
 import { withTools } from "./bridge.js";
 import { readContext } from "./suggestions.js";
 import { turnInput, type Emit } from "./protocol.js";
+import { command } from "./hinglish.js";
 
 function stream(res: Response): Emit {
   res.set({
@@ -71,6 +72,15 @@ export function genieRoutes(db: PrismaClient) {
       mode: process.env.GEMINI_API_KEY ? "gemini" : "local",
     });
   });
+  router.post("/reset", (_req, res) => {
+    const { tokenHash } = res.locals.session;
+    if (sessions.get(tokenHash)?.busy) {
+      res.status(409).json({ error: "Finish the current message first." });
+      return;
+    }
+    sessions.delete(tokenHash);
+    res.sendStatus(204);
+  });
   router.post("/chat", async (req, res) => {
     const input = turnInput.parse(req.body);
     const session = context(res);
@@ -86,7 +96,9 @@ export function genieRoutes(db: PrismaClient) {
       if (
         !session.state.orderId &&
         input.kind === "text" &&
-        /order|track|status|where is/i.test(input.message)
+        /^(?:track|status|order status|where is|cancel (?:my )?order)\b/.test(
+          command(input.message),
+        )
       ) {
         session.state.orderId = (
           await db.order.findFirst({
@@ -101,10 +113,10 @@ export function genieRoutes(db: PrismaClient) {
           readContext(db, res.locals.session.userId, kind),
         ),
       );
-      for (const text of answer.match(/\S+\s*/g) ?? []) {
+      // Flush phrases as soon as they are ready, without a delay per word.
+      for (const text of answer.match(/(?:\S+\s*){1,4}/g) ?? []) {
         if (res.destroyed) break;
         emit({ type: "text", text });
-        await delay(22);
       }
     } catch (error) {
       emit({ type: "error", message: explain(error, session.state.hinglish) });

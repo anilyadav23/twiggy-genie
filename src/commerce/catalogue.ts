@@ -83,6 +83,7 @@ export async function catalogue(
         (d) =>
           matchRestaurant &&
           !dishIssue(d, rules) &&
+          (!f.dishName || d.name.toLowerCase().includes(f.dishName)) &&
           (matchText(row.name) ||
             matchText(row.cuisine) ||
             matchText(d.name)) &&

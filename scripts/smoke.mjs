@@ -49,7 +49,23 @@ async function call(name, args = {}, expectedError) {
   return result.structuredContent;
 }
 
-assert.equal((await (await request("/health")).json()).status, "ok");
+// A sleeping demo host can return a short-lived gateway error while waking.
+// Retry only the read-only readiness probe. Never replay a cart or checkout request.
+for (let attempt = 0; ; attempt++) {
+  const ready = await fetch(new URL("/health", base), {
+    redirect: "error",
+    signal: AbortSignal.timeout(90000),
+  });
+  if ([502, 503, 504].includes(ready.status) && attempt < 6) {
+    await ready.body?.cancel();
+    console.log("Waiting for the service to start", ready.status);
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    continue;
+  }
+  assert.equal(ready.status, 200, "Service health check failed");
+  assert.equal((await ready.json()).status, "ok");
+  break;
+}
 assert.match(await (await request("/")).text(), /Twiggy Genie/);
 await request("/mcp", post({}), 401);
 await request("/mcp", post({}, { Origin: "https://untrusted.invalid" }), 403);
@@ -223,6 +239,28 @@ try {
   );
   assert.equal((await call("view_cart")).total, 0);
   const { weather, meal } = suggestion.context;
+  const miss = await chat(
+    "Suggest pizza for two under ₹400 without dairy",
+    true,
+  );
+  assert(
+    miss.some((e) => e.type === "alternatives") &&
+      !miss.some((e) => e.type === "offers" || e.type === "approval"),
+  );
+  const revision = await chat("Show alternatives", true);
+  const options = revision.find((e) => e.type === "offers");
+  assert(
+    options?.quantity === 2 &&
+      options.offers.length &&
+      options.offers.every(
+        ({ dish }) => dish.price * 2 < 400 && !dish.allergens.includes("dairy"),
+      ),
+  );
+  await request("/api/genie/reset", post({}, auth), 204);
+  assert.equal((await call("view_cart")).total, 0);
+  console.log(
+    "Verified read-only alternatives for two, budget, exclusions and new chat.",
+  );
   console.log(
     "Verified private empty history and read-only suggestions for",
     meal,

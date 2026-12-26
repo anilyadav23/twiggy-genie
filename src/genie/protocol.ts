@@ -58,7 +58,13 @@ export type Event =
   | { type: "text"; text: string }
   | { type: "mode"; mode: string }
   | { type: "cart"; cart: Cart }
-  | { type: "offers"; offers: Offer[]; context?: SuggestionContext }
+  | {
+      type: "offers";
+      offers: Offer[];
+      context?: SuggestionContext;
+      quantity?: number;
+    }
+  | { type: "alternatives"; prompt: string }
   | { type: "approval"; approval: Approval }
   | { type: "order"; order: Order }
   | { type: "done" }

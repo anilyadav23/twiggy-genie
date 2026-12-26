@@ -19,6 +19,7 @@ const term = z.string().trim().min(1).max(100).toLowerCase();
 export const filters = z
   .strictObject({
     q: term.optional(),
+    dishName: term.optional(),
     cuisine: term.optional(),
     veg: z.enum(["true", "false"]).optional(),
     diet: z.enum(Diet).optional(),

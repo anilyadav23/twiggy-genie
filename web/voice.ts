@@ -26,9 +26,10 @@ export function spokenReply(e: Entry, stale = false) {
             "Option " +
             (i + 1) +
             ", " +
+            ((e.quantity ?? 1) > 1 ? e.quantity + " servings of " : "") +
             dish.name +
             ", " +
-            dish.price +
+            dish.price * (e.quantity ?? 1) +
             " rupees, " +
             dish.etaMinutes +
             " minutes." +

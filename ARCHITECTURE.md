@@ -32,7 +32,9 @@ flowchart LR
 
 [The agent](src/genie/agent.ts) asks one question when the request or target item is ambiguous. A browse request returns choices. An explicit order can add an eligible dish and prepare a quote. A request for a named restaurant requires an exact match before a menu lookup. Quantity edits require an unambiguous cart item. Replacements use an atomic swap. Each edit invalidates the previous approval.
 
-The agent recognizes consent separately from meal planning. Restaurant descriptions are excluded from catalogue results, and the planner cannot invoke placement or cancellation. A model response cannot supply an approval nonce.
+The agent recognizes consent separately from meal planning. Restaurant descriptions are excluded from catalogue results, and the planner cannot invoke placement or cancellation. A model response cannot supply an approval nonce or promote a browsing request to a cart write.
+
+Specific dish requests use the catalogue's `dishName` filter, avoiding accidental matches on restaurant branding. A failed search can keep one [follow-up search](src/genie/alternatives.ts) in the authenticated conversation. It carries effective restrictions and a cart version. A price check can identify a smaller affordable quantity without adding anything. A reply to this question only searches. The customer must select an offer, review the new quote and then confirm it. The server consumes pending context on the next turn. An authenticated `POST /api/genie/reset` discards that session’s conversation without deleting its cart.
 
 ## Order history and recommendations
 

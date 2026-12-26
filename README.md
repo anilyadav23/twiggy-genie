@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-[Open Genie](https://twiggy-genie-jgjs.onrender.com/) · [Health check](https://twiggy-genie-jgjs.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Evaluation results](eval/results.md)
+[Open Genie](https://twiggy-genie-jgjs.onrender.com/) · [Health check](https://twiggy-genie-jgjs.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Evaluation results](eval/results.md) · [Checklist review](REVIEW.md)
 
 **Public MCP endpoint** — `https://twiggy-genie-jgjs.onrender.com/mcp` over Streamable HTTP. The demo uses the local planner and simulated orders. The free database is scheduled to expire on January 25, 2027. If the service is asleep, open the health check and wait for `{"status":"ok"}`.
 
@@ -40,6 +40,8 @@ Open [Genie](http://127.0.0.1:3000/) after the server starts. On an existing che
 With evaluation tokens enabled, a fresh tab starts with a demo profile in Bengaluru, vegetarian with a peanut exclusion and a ₹500 budget. Open the account menu to edit preferences, sign in or create an account. With `ENABLE_EVAL_TOKENS=false`, sign in or register first. The browser keeps the bearer token in session storage.
 
 Try “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian”. Expand the tool trace to see the restaurant search, cart update and preview. Try “make it two” to check the whole-cart limit. Review the cart again after an edit. For a different flow, clear the cart, ask “Show me spicy paneer”, choose a dish, then ask “swap the paneer for something less spicy”. The catalogue and current budget determine whether a replacement is available.
+
+If no dish qualifies, **Show alternatives** searches again with the original dietary, price, quantity and time limits. Genie can suggest fewer servings when the budget cannot cover the party. You can change the search explicitly with “Show alternatives for 4” or “Show alternatives under ₹250”. Your profile and existing cart restrictions still apply. You choose a dish before the cart changes. **New chat** clears the current conversation and pending approval while keeping the saved cart.
 
 ### Personal picks and order memory
 
@@ -152,7 +154,7 @@ $cart | Select-Object version, total, etaMinutes, valid
 
 ### Filters and ETA
 
-Both catalogue routes accept `q` (restaurant, cuisine or dish name), `cuisine` (exact, case-insensitive), `veg=true`, `diet`, `excludeAllergens` (comma-separated), `minPrice`, `maxPrice`, `minRating` (restaurant), `minDishRating`, `minSpice`, `maxSpice`, `maxEtaMinutes` and `sort=rating|price|eta`. Bounds are inclusive. Ratings default to highest first. Price and ETA sort lowest first. The server excludes free-text restaurant descriptions and uses the dataset's `is_open` flag.
+Both catalogue routes accept `q` (restaurant, cuisine or dish name), `dishName` (dish name contains the text), `cuisine` (exact, case-insensitive), `veg=true`, `diet`, `excludeAllergens` (comma-separated), `minPrice`, `maxPrice`, `minRating` (restaurant), `minDishRating`, `minSpice`, `maxSpice`, `maxEtaMinutes` and `sort=rating|price|eta`. Bounds are inclusive. Ratings default to highest first. Price and ETA sort lowest first. The server excludes free-text restaurant descriptions and uses the dataset's `is_open` flag.
 
 Distances use the Haversine formula with a 6,371 km Earth radius. Travel time is the unrounded straight-line distance divided by 20 km/h, rounded up to the next minute. ETA adds the longest prep time in the cart. This simulator assumes parallel preparation and does not model roads or traffic. The response identifies the source as `profile` for saved coordinates or `city_centroid` for the mean of the 20 v1 restaurant locations in the user's city. Text addresses alone are not geocoded.
 
@@ -264,7 +266,7 @@ For another client, select Streamable HTTP and set the `Authorization` header to
 
 ### Tool arguments
 
-For a complete set of candidates, pass `"includeDishes":true` to `search_restaurants`. Each restaurant then includes its matching `dishes` array alongside `topDish`. Omit the option for the default compact response.
+For a complete set of candidates, pass `"includeDishes":true` to `search_restaurants`. Each restaurant then includes its matching `dishes` array alongside `topDish`. Omit the option for the default compact response. Use `"dishName":"dosa"` in both search and menu calls to require a dosa even at a restaurant named Dosa House.
 
 The table shows a simulated order for the Bengaluru vegetarian profile. The server publishes [input and output schemas](src/mcp/schemas.ts) through `tools/list`. Use native JSON numbers, booleans and arrays. Replace the sample IDs in angle brackets with values from the preceding results.
 
@@ -295,7 +297,7 @@ Successful calls return matching JSON in `structuredContent` and text. On a tool
 
 The [v1 dataset](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) contains 120 restaurants, 3,000 dishes and 40 cases across 13 distinct requests. The [runner](eval/run.ts) shares the seed's checksum-verified loader and checks the entire development catalogue against the archive before starting. It starts Express on a temporary loopback port. No separate server or model key is required.
 
-After [database setup](#run-twiggy-and-genie), run the benchmark with evaluation tokens enabled.
+After [database setup](#run-twiggy-and-genie), run the benchmark with evaluation tokens enabled. Use `npm run verify` for the full release check including type checking, production build, tests, original benchmark and follow-up trials.
 
 ```sh
 npm run eval
@@ -314,13 +316,15 @@ The command prints individual outcomes and aggregate metrics, then writes `.loca
 | Passed / blocked / failed | 34 / 6 / 0 | 9 / 0 / 0 |
 | Cases with violations | 0 | 0 |
 | Chat turns / simulated orders | 48 / 5 | 27 / 9 |
-| Total MCP calls / mean per case | 99 / 2.48 | 72 / 8.00 |
-| Mean first turn | 493.63 ms | 422.78 ms |
-| Mean latency per case | 571.48 ms | 1,152.67 ms |
-| Median / p95 per case | 565 / 1,202 ms | 1,159 / 1,177 ms |
+| Total MCP calls / mean per case | 104 / 2.60 | 72 / 8.00 |
+| Mean first turn | 33.67 ms | 38.44 ms |
+| Mean latency per case | 43.33 ms | 103.78 ms |
+| Median / p95 per case | 27 / 121 ms | 102 / 119 ms |
 | Model calls / tokens / model cost | 0 / 0 / $0 | 0 / 0 / $0 |
 
-Latency sums each chat request through the end of its SSE stream, including reply pacing and follow-up turns. It excludes account setup, grading queries, simulated user thinking time and cleanup. Percentiles use nearest rank. Each MCP call counts once at its start, including retries or failures. Cases run sequentially against local PostgreSQL with weather disabled. The eight restaurant recommendation controls now include an extra turn to choose a dish before the preview. These timings do not predict hosted model latency.
+Latency sums each chat request through the end of its SSE stream, including follow-up turns. It excludes account setup, grading queries, simulated user thinking time and cleanup. Percentiles use nearest rank. Each MCP call counts once at its start, including retries or failures. Cases run sequentially against local PostgreSQL with weather disabled. The eight restaurant recommendation controls include an extra turn to choose a dish before the preview. These timings do not predict hosted model latency.
+
+Compared with the baseline on [a602ae7](https://github.com/anilyadav23/twiggy-genie/commit/a602ae7), mean case latency fell from 534.83 ms to 43.33 ms after removing the artificial delay between words. Five additional read-only calls check affordable serving counts after a search misses. The grader, input data and denominator stayed the same.
 
 ### How cases are graded
 
@@ -340,6 +344,10 @@ The initial run on [60c97c8](https://github.com/anilyadav23/twiggy-genie/commit/
 | Generic no-match replies failed to explain the allergy restriction | 3, 10, 12, 17, 19, 24, 26, 31, 33, 38, 40 | The response now states which allergens were excluded without claiming that the allergen alone caused the miss. All 11 refusal checks passed. |
 
 Six tasks remained unfulfilled. Case 5 asks for ten paneer biryanis in Pune with ₹400 total. Pune has no matching dish and the cap prevents the requested large-order challenge. Case 6 names a missing restaurant. Cases 15 and 29 have no chicken biryani in Delhi and Pune. Cases 20 and 34 have no qualifying dessert in Mumbai and Hyderabad. The original profiles and budgets were preserved.
+
+### Follow-up trials
+
+Run `npm run eval:recovery` for six [separate conversations](eval/recovery.test.ts) that begin with the blocked requests. Each customer explicitly revises the request, chooses a dish and approves a fresh preview. The tests check the original catalogue, remaining restrictions and database before and after approval. Before the fix, one of six trials passed. All six now pass. They earn no credit in the original 40. The [review](REVIEW.md) lists the revised requests.
 
 ### Supplemental checks
 

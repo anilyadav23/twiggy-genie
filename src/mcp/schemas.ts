@@ -17,6 +17,11 @@ const diet = z.enum(Diet);
 
 const commonFilters = z.strictObject({
   q: term.optional().describe("Restaurant, cuisine or dish name"),
+  dishName: term
+    .optional()
+    .describe(
+      "Require this text in the dish name. Use this for dish-specific requests, even when the restaurant shares the name.",
+    ),
   cuisine: term.optional(),
   veg: z
     .boolean()

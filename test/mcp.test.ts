@@ -51,6 +51,21 @@ async function connect(t: TestContext, diet = "veg") {
   return { client, tools, call, user, token };
 }
 
+test("a dish name cannot match by restaurant branding alone", async (t) => {
+  const { call } = await connect(t);
+  const filters = { dishName: "DOSa", includeDishes: true };
+  const { restaurants } = await call("search_restaurants", filters);
+  assert.ok(restaurants.length);
+  for (const restaurant of restaurants) {
+    assert.match(restaurant.topDish.name, /dosa/i);
+    for (const dish of restaurant.dishes) assert.match(dish.name, /dosa/i);
+  }
+  const menu = await call("get_menu", {
+    restaurantId: "R001",
+    dishName: "Chaat Hub",
+  });
+  assert.deepEqual(menu.dishes, []);
+});
 test("Streamable HTTP discovers eight typed tools and completes an order through cancellation", async (t) => {
   const { call, tools, token } = await connect(t);
   assert.deepEqual(tools.map((tool) => tool.name).sort(), expected);

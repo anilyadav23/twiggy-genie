@@ -23,6 +23,8 @@
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json",
     "eval": "tsx eval/run.ts",
+    "eval:recovery": "tsx --test --test-concurrency=1 eval/recovery.test.ts",
+    "verify": "npm run typecheck && npm run build && npm test && npm run eval && npm run eval:recovery",
     "test": "tsx --test --test-concurrency=1 test/*.test.ts"
   },
   "dependencies": {

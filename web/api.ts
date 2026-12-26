@@ -36,6 +36,8 @@ export type Entry = {
   tools: ToolEvent[];
   approval?: Approval;
   offers?: Offer[];
+  quantity?: number;
+  alternatives?: string;
   context?: SuggestionContext;
   order?: Order;
   error?: boolean;

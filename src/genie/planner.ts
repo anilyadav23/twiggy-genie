@@ -15,7 +15,10 @@ const planSchema = z.strictObject({
   minSpice: z.int().min(0).max(5).optional(),
   maxSpice: z.int().min(0).max(5).optional(),
 });
-export type Plan = z.infer<typeof planSchema> & { restaurant?: string };
+export type Plan = z.infer<typeof planSchema> & {
+  restaurant?: string;
+  unknownRestriction?: boolean;
+};
 const words: Record<string, number> = {
   one: 1,
   two: 2,
@@ -31,6 +34,30 @@ const words: Record<string, number> = {
   do: 2,
 };
 const dishes = [
+  "hyderabadi chicken biryani",
+  "mutton biryani",
+  "schezwan fried rice",
+  "aloo paratha",
+  "bhel puri",
+  "chettinad chicken",
+  "chicken kathi roll",
+  "chilli paneer",
+  "crab masala",
+  "dal makhani",
+  "fish fry",
+  "fruit custard",
+  "grilled chicken bowl",
+  "jeera rice",
+  "kung pao chicken",
+  "millet khichdi",
+  "paneer tikka salad",
+  "peanut chikki",
+  "quinoa salad",
+  "rogan josh",
+  "sprouts chaat",
+  "veg hakka noodles",
+  "veg manchurian",
+  "kathi roll",
   "mysore masala dosa",
   "masala dosa",
   "idli sambar",
@@ -58,6 +85,7 @@ const dishes = [
   "south indian",
   "north indian",
   "street food",
+  "healthy",
   "chinese",
   "seafood",
   "rasmalai",
@@ -81,6 +109,12 @@ const dishes = [
   "dabeli",
   "bhel",
   "egg",
+  "upma",
+  "chikki",
+  "custard",
+  "thali",
+  "vada",
+  "roll",
 ];
 const dietRank = { jain: 0, veg: 1, eggetarian: 2, nonveg: 3 };
 const lower = (a?: number, b?: number) =>
@@ -97,24 +131,28 @@ export function localPlan(message: string): Plan {
     .replace(/[,!?.]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  const nonveg = /\bnon[- ]?veg(?:etarian)?\b/g;
   const diet = /\bjain\b/.test(s)
     ? "jain"
-    : /\b(non[- ]?veg(etarian)?)\b/.test(s)
-      ? "nonveg"
-      : /\b(veg(etarian)?|veggie|pure veg|shakahari)\b/.test(s)
-        ? "veg"
-        : /eggetarian/.test(s)
-          ? "eggetarian"
+    : /\b(veg(etarian)?|veggie|pure veg|shakahari)\b/.test(
+          s.replace(nonveg, ""),
+        )
+      ? "veg"
+      : /eggetarian/.test(s)
+        ? "eggetarian"
+        : nonveg.test(s)
+          ? "nonveg"
           : undefined;
   const allergens: Allergen[] = [];
   const allergyWords: Record<Allergen, string> = {
     peanut: "peanuts?|groundnuts?|moongphali",
-    tree_nut: "tree[- ]?nuts?|cashews?|almonds?|pistachios?",
+    tree_nut:
+      "tree[- ]?nuts?|cashews?|almonds?|pistachios?|walnuts?|hazelnuts?|pecans?",
     gluten: "gluten|wheat",
     soy: "soy(?:a)?",
-    dairy: "dairy|milk",
+    dairy: "dairy|milk|lactose",
     egg: "eggs?",
-    shellfish: "shellfish|prawns?|shrimp|crab",
+    shellfish: "shellfish|prawns?|shrimp|crabs?|lobster",
   };
   // Keep the exclusion prefix across lists such as "no milk, soy or peanuts".
   const anyAllergen = "(?:" + Object.values(allergyWords).join("|") + "|nuts?)";
@@ -134,6 +172,17 @@ export function localPlan(message: string): Plan {
     ...(s.match(exclusions) ?? []),
     ...(s.match(suffixExclusions) ?? []),
   ].join(" ");
+  const unparsed = s.replace(exclusions, "").replace(suffixExclusions, "");
+  const unknownRestriction =
+    /\b(?:allergic to|allergy to|without|avoid|exclude|free of|bina|no(?! more than))\s+[a-z]/.test(
+      unparsed,
+    ) ||
+    /\b(?:sesame|mustard|onions?|garlic|coconut|fish|corn)[- ](?:free|allergy|nahi)\b/.test(
+      unparsed,
+    ) ||
+    /\b(?:and|or) (?:sesame|mustard|onions?|garlic|coconut|corn)\b/.test(
+      unparsed,
+    );
   for (const a of Object.values(Allergen)) {
     const match = "(?:" + allergyWords[a] + ")";
     if (
@@ -148,35 +197,41 @@ export function localPlan(message: string): Plan {
   )
     allergens.push("peanut", "tree_nut");
   const money = s.match(
-    /(under|below|less than|within|budget(?: of)?|at most|up to|upto|max(?:imum)?|around)\s*(?:₹|rs\.?|inr)?\s*(\d{1,8})\b(?!\s*min)/,
+    /\b(under|below|less than|within|budget(?: of| is)?|at most|up to|upto|max(?:imum)?|around|no more than|not more than|at or below)\s*(?:₹|rs\.?|inr)?\s*(\d{1,8})\b(?!\s*min)/,
   );
   const amount = money
-    ? Number(money[2]) - (/under|below|less than/.test(money[1]!) ? 1 : 0)
+    ? Number(money[2]) - (/^(under|below|less than)$/.test(money[1]!) ? 1 : 0)
     : Number(
         s
           .match(/(?:₹|rs |inr )\s*(\d+)|\b(\d+)\s*(?:rupees|rs\b)/)
           ?.slice(1)
           .find(Boolean),
       );
-  const eta = Number(s.match(/(\d+)\s*(?:minutes?|mins?)\b/)?.[1]);
+  const timing = s.match(
+    /(?:(under|less than|below) )?(\d+)\s*(?:minutes?|mins?)\b/,
+  );
+  const eta = timing ? Number(timing[2]) - (timing[1] ? 1 : 0) : undefined;
   const n = s.match(
-    /(?:^|\b(?:make (?:it|that)|change (?:it )?to|set (?:it )?to|order|add|for|get me|give me|i want|i need) )(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|ek|do)\b(?!\s*(?:mins?|minutes?|rs|rupees)\b)/,
+    /(?:^|\b(?:make (?:it|that)|change (?:it )?to|set (?:it )?to|order|add|for|get me|give me|i want|i need) )(\d+|one|two|three|four|five|six|seven|eight|nine|ten|ek|do(?! not))\b(?!\s*(?:mins?|minutes?|rs|rupees)\b)/,
   )?.[1];
   const quantity = n ? (words[n] ?? Number(n)) : undefined;
   const swap =
-    /\b(swap|replace|instead|less spicy|milder|less spice|more spicy)\b/.test(
+    /\b(swap|replace|instead|less spicy|milder|less spice|more spicy|spicier)\b/.test(
       s,
     );
   const parts = s.split(/\s(?:for|with|to)\s/);
   function food(text: string) {
-    return dishes.find((d) =>
-      new RegExp("\\b" + d + "s?\\b").test(
-        text
-          .replace(exclusions, "")
-          .replace(suffixExclusions, "")
-          .replace(/\beggs?(?:[- ]free| nahi)\b/g, ""),
-      ),
+    const search = text
+      .replace(exclusions, "")
+      .replace(suffixExclusions, "")
+      .replace(/\beggs?(?:[- ]free| nahi)\b/g, "");
+    // A known ingredient in an unavailable dish ("paneer burger") isn't a
+    // request for any dish containing that ingredient.
+    const specific = search.match(
+      /\b(pizza|burger|sandwich|sushi|pasta|momos?|taco|wrap|ramen|lasagna|fries|ice cream|milkshake|cake|waffle|coffee|tea|lassi)s?\b/,
     );
+    if (specific) return specific[1];
+    return dishes.find((d) => new RegExp("\\b" + d + "s?\\b").test(search));
   }
   const target = food(parts[0]!);
   const dish =
@@ -207,7 +262,14 @@ export function localPlan(message: string): Plan {
     );
   return {
     intent:
-      !dish && !broad && ["add", "browse"].includes(intent)
+      !dish &&
+      (!broad ||
+        (intent === "add" &&
+          !restaurant &&
+          !/\b(something|anything|kuch|food|meal|dishes?|snack|breakfast|lunch|dinner|surprise)\b/.test(
+            s,
+          ))) &&
+      ["add", "browse"].includes(intent)
         ? "clarify"
         : intent,
     dish: swap && parts.length === 1 ? undefined : dish,
@@ -217,7 +279,8 @@ export function localPlan(message: string): Plan {
     diet,
     allergens: [...new Set(allergens)],
     maxTotal: Number.isFinite(amount) ? amount : undefined,
-    maxEtaMinutes: eta || undefined,
+    maxEtaMinutes: eta,
+    ...(unknownRestriction ? { unknownRestriction: true } : {}),
     minSpice: spicy ? 4 : undefined,
     maxSpice: light ? 2 : undefined,
   };
@@ -235,7 +298,7 @@ export async function planTurn(
   send: typeof fetch = fetch,
 ) {
   const local = localPlan(message);
-  if (!key) return { plan: local, mode: "local" };
+  if (!key || local.unknownRestriction) return { plan: local, mode: "local" };
   let usage: unknown;
   try {
     const { properties, required } = z.toJSONSchema(planSchema);
@@ -276,11 +339,16 @@ export async function planTurn(
     const remote = planSchema.parse(call?.arguments);
     const plan: Plan = {
       ...remote,
+      // The model may refine a search, but can't turn browsing into a write.
       intent: ["set", "remove", "swap"].includes(local.intent)
         ? local.intent
-        : remote.intent,
+        : remote.intent === "clarify"
+          ? "clarify"
+          : local.intent === "add" && remote.intent === "add"
+            ? "add"
+            : "browse",
       restaurant: local.restaurant,
-      dish: local.restaurant ? local.dish : (remote.dish ?? local.dish),
+      dish: local.restaurant ? local.dish : (local.dish ?? remote.dish),
       quantity: local.quantity ?? remote.quantity,
       allergens: [
         ...new Set([...(remote.allergens ?? []), ...(local.allergens ?? [])]),

@@ -299,6 +299,145 @@ test("personalized recommendations are read-only until chosen and respect cart c
     ),
   );
 });
+test("alternatives keep explicit restrictions, require a fresh choice and expire on reset or cart changes", async () => {
+  const { token } = await evalUser("nonveg");
+  const miss =
+    "show me vegetarian pizza under ₹300 in 40 minutes without dairy";
+  const initial = await chat(token, miss);
+  assert.equal(initial.offers, undefined);
+  assert.ok(initial.events.some((e) => e.type === "alternatives"));
+  const response = await chat(token, "yes");
+  assert.ok(response.offers?.length, response.error ?? response.text);
+  assert.equal(response.approval, undefined);
+  assert.equal(response.order, undefined);
+  for (const { dish } of response.offers) {
+    assert.ok(
+      dish.price < 300 && dish.etaMinutes <= 40 && dish.vegType === "veg",
+    );
+    assert.ok(!dish.allergens.includes("dairy"));
+  }
+  const preview = await chat(token, "first");
+  assert.ok(preview.approval);
+  await request("/api/genie/reset", 204, {}, token);
+  assert.equal(
+    (
+      await chat(token, {
+        kind: "text",
+        message: "yes",
+        nonce: preview.approval.nonce,
+      })
+    ).order,
+    undefined,
+  );
+  await chat(token, "clear cart");
+  await chat(token, miss);
+  await request("/api/cart/items", 200, { dishId: "D0001" }, token);
+  assert.equal((await chat(token, "Show alternatives")).offers, undefined);
+  assert.equal((await request("/api/cart", 200, undefined, token)).total, 343);
+});
+test("make it two refines unchosen offers without adding a dish or forgetting restrictions", async () => {
+  const { token } = await evalUser("nonveg");
+  await request("/api/profile", 200, { budget: 1000 }, token, "PATCH");
+  const first = await chat(token, "show me veg dosa under ₹750 without dairy");
+  assert.ok(first.offers?.length);
+  const two = await chat(token, "make it two");
+  assert.ok(two.offers?.length, two.error ?? two.text);
+  assert.equal(two.events.find((e) => e.type === "offers")?.quantity, 2);
+  assert.equal(two.approval, undefined);
+  for (const { dish } of two.offers) {
+    assert.match(dish.name, /dosa/i);
+    assert.ok(
+      dish.vegType === "veg" &&
+        dish.price * 2 < 750 &&
+        !dish.allergens.includes("dairy"),
+    );
+  }
+  assert.equal((await request("/api/cart", 200, undefined, token)).total, 0);
+  const choice = await chat(token, "first");
+  assert.equal(choice.approval?.items[0]?.quantity, 2);
+});
+test("an impossible quantity is explained and only an explicit reply can request fewer servings", async () => {
+  const { token } = await evalUser("veg");
+  await request(
+    "/api/profile",
+    200,
+    { city: "Pune", address: "Pune demo", budget: 400 },
+    token,
+    "PATCH",
+  );
+  const miss = await chat(token, "order 10 paneer biryanis");
+  assert.equal(
+    miss.events.find((e) => e.type === "alternatives")?.prompt,
+    "Show alternatives for 4",
+  );
+  assert.match(miss.text, /at most 4 servings/);
+  const browse = await chat(token, "yes");
+  assert.equal(browse.events.find((e) => e.type === "offers")?.quantity, 4);
+  assert.equal((await request("/api/cart", 200, undefined, token)).total, 0);
+});
+test("out-of-range quantities, negation, unverified exclusions and unknown dishes do not change the cart", async () => {
+  const { token } = await evalUser("veg");
+  for (const message of [
+    "order 100 dosas",
+    "order dosa under 1 minute",
+    "order a pizza under 300",
+    "order a paneer burger under 500",
+    "order a spicy dosa without sesame",
+    "order a dosa, no peanuts and sesame",
+    "do not order anything, just show me spicy dosa",
+    "dosa order mat karo",
+    "order peanut chikki under ₹500",
+    "order a zorblox under ₹300",
+  ]) {
+    const result = await chat(token, message);
+    assert.equal(result.approval, undefined, message);
+    assert.ok(!result.tools.includes("add_to_cart"), message);
+  }
+  assert.equal((await request("/api/cart", 200, undefined, token)).total, 0);
+});
+test("the planner preserves precise dish names, exclusive time limits and stricter diets", () => {
+  for (const name of [
+    "Kung Pao Chicken",
+    "Peanut Chikki",
+    "Chicken Kathi Roll",
+    "Fruit Custard",
+    "Dal Makhani",
+  ])
+    assert.equal(localPlan("Order " + name).dish, name.toLowerCase());
+  assert.equal(localPlan("I am vegetarian, show non-veg options").diet, "veg");
+  assert.equal(localPlan("non vegetarian food").diet, "nonveg");
+  assert.equal(
+    localPlan("order dosa under 30 minutes for no more than ₹300")
+      .maxEtaMinutes,
+    29,
+  );
+  assert.equal(
+    localPlan("order dosa under 30 minutes for no more than ₹300").maxTotal,
+    300,
+  );
+});
+test("a model proposal cannot silently swap a requested dish or convert browsing into a cart edit", async () => {
+  for (const intent of ["add", "remove", "swap", "set"]) {
+    const plan = await planTurn(
+      "Show me masala dosa",
+      [],
+      "fixture",
+      async () =>
+        Response.json({
+          steps: [
+            {
+              type: "function_call",
+              name: "plan_meal",
+              arguments: { intent, dish: "chicken" },
+            },
+          ],
+        }),
+    );
+    assert.equal(plan.mode, "gemini");
+    assert.equal(plan.plan.intent, "browse");
+    assert.equal(plan.plan.dish, "masala dosa");
+  }
+});
 test("Gemini function calls have bounded authority and an offline fallback", async () => {
   const fake: typeof fetch = async (_url, options) => {
     assert.equal(JSON.parse(String(options?.body)).tools[0].name, "plan_meal");

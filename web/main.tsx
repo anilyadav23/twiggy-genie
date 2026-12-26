@@ -217,7 +217,14 @@ function App() {
             setCart(event.cart);
             break;
           case "offers":
-            patch({ offers: event.offers, context: event.context });
+            patch({
+              offers: event.offers,
+              context: event.context,
+              quantity: event.quantity,
+            });
+            break;
+          case "alternatives":
+            patch({ alternatives: event.prompt });
             break;
           case "approval":
             patch({ approval: event.approval });
@@ -313,9 +320,19 @@ function App() {
                 </span>
                 <button
                   disabled={busy}
-                  onClick={() => {
+                  onClick={async () => {
                     quiet();
-                    set([]);
+                    loading(true);
+                    lock.current = true;
+                    try {
+                      await api("genie/reset", {});
+                      set([]);
+                    } catch (error) {
+                      warn((error as Error).message);
+                    } finally {
+                      lock.current = false;
+                      loading(false);
+                    }
                   }}
                 >
                   <SquarePen size={15} />

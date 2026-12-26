@@ -114,6 +114,7 @@ export function Message({
 }) {
   const active = last && busy;
   const preview = e.approval;
+  const qty = e.quantity ?? 1;
   return (
     <article>
       {e.question && <div className="question">{e.question}</div>}
@@ -166,6 +167,17 @@ export function Message({
         <div className={e.error ? "error" : "reply"}>
           {e.text || (active && <span className="thinking">Thinking…</span>)}
         </div>
+        {last && e.alternatives && (
+          <button
+            className="secondary mt-3"
+            disabled={busy}
+            onClick={() =>
+              send({ kind: "text", message: e.alternatives! }, e.alternatives!)
+            }
+          >
+            {e.alternatives}
+          </button>
+        )}
         {e.context && (
           <div className="mealContext">
             {e.context.weather ? (
@@ -216,6 +228,7 @@ export function Message({
             <div className="grow">
               <b>
                 <i className={"diet " + d.vegType} />
+                {qty > 1 ? qty + " × " : ""}
                 {d.name}
               </b>
               <p>
@@ -232,13 +245,16 @@ export function Message({
                 </div>
               )}
             </div>
-            <b>₹{d.price}</b>
+            <b>₹{d.price * qty}</b>
             {last && (
               <button
                 className="secondary"
                 disabled={busy}
                 onClick={() =>
-                  send({ kind: "choose", dishId: d.id }, "Add " + d.name)
+                  send(
+                    { kind: "choose", dishId: d.id },
+                    "Add " + (qty > 1 ? qty + " × " : "") + d.name,
+                  )
                 }
               >
                 <Plus size={15} /> Add
