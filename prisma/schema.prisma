@@ -121,6 +121,8 @@ model Dish {
 
 /// One persistent cart per account. Clear items and advance version on checkout.
 model Cart {
+  groupHash       String?         @unique @db.Char(64)
+  groupUntil      DateTime?
   requestedDiet  Diet?
   extraAllergens Allergen[]     @default([])
   maxTotal       Int?

@@ -1,4 +1,4 @@
-import React, { useRef, useState, type FormEvent } from "react";
+import React, { useRef, useState, useEffect, type FormEvent } from "react";
 import {
   ArrowUp,
   Check,
@@ -12,6 +12,9 @@ import {
   Star,
   Truck,
   AlertCircle,
+  Volume2,
+  Square,
+  Languages,
 } from "lucide-react";
 import type { Entry } from "./api";
 import type { Send } from "./panels";
@@ -87,6 +90,9 @@ export function OrderCard({
   );
 }
 export function Message({
+  listen,
+  playing,
+  outdated,
   entry: e,
   send,
   last,
@@ -94,6 +100,9 @@ export function Message({
   live,
 }: {
   entry: Entry;
+  listen: () => void;
+  playing: boolean;
+  outdated: boolean;
   send: Send;
   last: boolean;
   busy: boolean;
@@ -108,6 +117,21 @@ export function Message({
         <div className="by">
           <img src="/genie.png" alt="" />
           Genie
+          {!active && e.text && (
+            <button
+              type="button"
+              className="readReply"
+              onClick={listen}
+              aria-label={playing ? "Stop reading" : "Read reply aloud"}
+              title={playing ? "Stop reading" : "Read reply aloud"}
+            >
+              {playing ? (
+                <Square size={13} fill="currentColor" />
+              ) : (
+                <Volume2 size={16} />
+              )}
+            </button>
+          )}
         </div>
         {!!e.tools.length && (
           <details className="trace">
@@ -187,7 +211,12 @@ export function Message({
             <p>
               {preview.address} · {preview.etaMinutes} min
             </p>
-            {last && (
+            {last && outdated && !busy && (
+              <p role="status">
+                The cart changed. Review it again to confirm the new total.
+              </p>
+            )}
+            {last && !outdated && (
               <div className="flex gap-2 mt-4">
                 <button
                   className="primary"
@@ -223,6 +252,8 @@ export function Message({
   );
 }
 type Speech = {
+  lang: string;
+  abort: () => void;
   start: () => void;
   stop: () => void;
   onresult: (e: { results: { transcript: string }[][] }) => void;
@@ -234,22 +265,38 @@ type SpeechWindow = {
   SpeechRecognition?: new () => Speech;
 };
 export function Composer({
+  lang,
+  language,
+  voiceError,
+  quiet,
   submit,
   busy,
 }: {
-  submit: (s: string) => void;
+  submit: (s: string, spoken: boolean) => void;
+  lang: string;
+  language: (s: string) => void;
+  voiceError: string;
+  quiet: () => void;
   busy: boolean;
 }) {
   const [value, setValue] = useState("");
   const [hint, setHint] = useState("");
   const [recording, setRecording] = useState(false);
   const speech = useRef<Speech | null>(null);
+  const dictated = useRef(false);
+  useEffect(
+    () => () => {
+      speech.current?.abort();
+    },
+    [],
+  );
   function voice() {
     if (recording) {
       speech.current?.stop();
       return;
     }
     const w = window as SpeechWindow;
+    quiet();
     const Constructor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
     if (!Constructor) {
       setHint(
@@ -258,13 +305,25 @@ export function Composer({
       return;
     }
     const rec = new Constructor();
+    rec.lang = lang;
     speech.current = rec;
-    rec.onresult = (e) => setValue(e.results[0]?.[0]?.transcript ?? "");
+    rec.onresult = (e) => {
+      const transcript = e.results[0]?.[0]?.transcript?.trim();
+      if (!transcript || speech.current !== rec) return;
+      setValue(transcript);
+      dictated.current = true;
+      setHint("Check what I heard, then send. I’ll read the reply aloud.");
+    };
     rec.onerror = () =>
       setHint(
         "Couldn’t hear you. Check your microphone permissions or type instead.",
       );
-    rec.onend = () => setRecording(false);
+    rec.onend = () => {
+      if (speech.current === rec) {
+        speech.current = null;
+        setRecording(false);
+      }
+    };
     try {
       rec.start();
       setRecording(true);
@@ -275,9 +334,9 @@ export function Composer({
   }
   function send(e: FormEvent) {
     e.preventDefault();
-    if (!value.trim() || busy) return;
-    if (recording) speech.current?.stop();
-    submit(value.trim());
+    if (!value.trim() || busy || recording) return;
+    submit(value.trim(), dictated.current);
+    dictated.current = false;
     setValue("");
     setHint("");
   }
@@ -290,13 +349,16 @@ export function Composer({
           value={value}
           onChange={(e) => {
             setValue(e.target.value);
+            if (!e.target.value) dictated.current = false;
             setHint("");
           }}
           aria-label="Message Genie"
           placeholder={
             recording
               ? "Listening…"
-              : "Ask Genie for a dish, cuisine or craving…"
+              : lang === "hi-IN"
+                ? "Kuch teekha dikhao, ₹300 ke andar…"
+                : "Ask Genie in English or Hinglish…"
           }
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)
@@ -307,11 +369,16 @@ export function Composer({
           type="button"
           className={"mic " + (recording ? "recording" : "")}
           onClick={voice}
+          disabled={busy}
           aria-label={recording ? "Stop listening" : "Voice input"}
         >
           <Mic size={21} />
         </button>
-        <button className="send" disabled={busy} aria-label="Send message">
+        <button
+          className="send"
+          disabled={busy || recording || !value.trim()}
+          aria-label="Send message"
+        >
           {busy ? (
             <LoaderCircle className="animate-spin" />
           ) : (
@@ -319,9 +386,30 @@ export function Composer({
           )}
         </button>
       </form>
-      <small>
-        <ShieldCheck size={15} />
-        {hint || "Genie always asks before placing an order."}
+      <small className="voiceHelp">
+        <label>
+          <Languages size={15} />
+          <select
+            disabled={recording}
+            aria-label="Speech language"
+            value={lang}
+            onChange={(e) => {
+              language(e.target.value);
+              setHint("");
+            }}
+          >
+            <option value="en-IN">English</option>
+            <option value="hi-IN">Hinglish</option>
+          </select>
+        </label>
+        <span role="status">
+          <ShieldCheck size={14} />
+          {voiceError ||
+            hint ||
+            (lang === "hi-IN"
+              ? "Order se pehle Genie aapse poochega."
+              : "Genie always asks before placing an order.")}
+        </span>
       </small>
     </footer>
   );

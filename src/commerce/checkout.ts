@@ -192,7 +192,13 @@ export function placeOrder(
     await tx.cartItem.deleteMany({ where: { userId } });
     await tx.cart.update({
       where: { userId },
-      data: { restaurantId: null, version: { increment: 1 }, ...noLimits },
+      data: {
+        restaurantId: null,
+        groupHash: null,
+        groupUntil: null,
+        version: { increment: 1 },
+        ...noLimits,
+      },
     });
     const saved = await tx.order.findUniqueOrThrow({
       where: { id: order.id, userId },

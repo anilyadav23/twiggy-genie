@@ -3,6 +3,7 @@ import { narrow } from "../commerce/rules.js";
 import type { Approval, Cart, Emit, Offer, Turn } from "./protocol.js";
 import { type Call, ToolFailure } from "./bridge.js";
 import { planTurn, type Plan } from "./planner.js";
+import { command, isHinglish } from "./hinglish.js";
 
 type Suggestions = { offers: Offer[]; plan: Plan; version: number };
 type Pending = {
@@ -11,6 +12,7 @@ type Pending = {
   challengeId?: string;
 };
 export type Conversation = {
+  hinglish?: boolean;
   pending?: Pending;
   suggestions?: Suggestions;
   orderId?: string;
@@ -37,7 +39,21 @@ const errors: Record<string, string> = {
     "The cart can hold dishes from one restaurant. Clear it before switching.",
   ORDER_NOT_FOUND: "I couldn’t find that order in your account.",
 };
-export function explain(error: unknown) {
+export function explain(error: unknown, hindi = false) {
+  if (hindi && error instanceof ToolFailure) {
+    if (error.message === "BUDGET_EXCEEDED")
+      return "Yeh budget se zyada hai. Cart mein koi badlav nahi hua.";
+    if (
+      error.message === "ALLERGEN_CONFLICT" ||
+      error.message === "DIET_CONFLICT"
+    )
+      return "Yeh dish aapki diet ya allergy ke liye theek nahi hai.";
+    if (
+      error.message.includes("CONFIRMATION") ||
+      error.message === "STALE_CART"
+    )
+      return "Cart phir se review kijiye. Purani approval ab valid nahi hai.";
+  }
   if (error instanceof ToolFailure)
     return (
       errors[error.message] ??
@@ -56,12 +72,28 @@ export async function respond(
 ): Promise<string> {
   const pending = state.pending;
   const previous = state.suggestions;
+  const message = input.kind === "text" ? command(input.message) : "";
+  if (input.kind === "text") {
+    if (isHinglish(input.message)) state.hinglish = true;
+    else if (
+      !yes.test(message) &&
+      !/^(no|first|second|third|[123])$/.test(message)
+    )
+      state.hinglish = false;
+  }
+  const hi = state.hinglish;
   // Every new turn consumes the pending opportunity, including a rejection or an edit.
   state.pending = undefined;
   state.suggestions = undefined;
   function ask(data: Pending) {
     state.pending = data;
     emit({ type: "approval", approval: data.approval });
+    if (hi)
+      return data.approval.extra
+        ? "Total ₹2,000 se zyada hai. ₹" +
+            data.approval.total +
+            " ke liye dobara haan boliye."
+        : "Cart check kar lijiye. Kya main order place kar doon?";
     return data.approval.extra
       ? "Your total is above ₹2,000. Please confirm ₹" +
           data.approval.total +
@@ -74,6 +106,7 @@ export async function respond(
       confirmationId: q.confirmationId,
       approval: {
         nonce: randomUUID(),
+        version: q.version,
         total: q.total,
         extra: false,
         restaurant: q.restaurant?.name ?? "",
@@ -84,9 +117,11 @@ export async function respond(
       },
     });
   }
-  if (input.kind === "text" && yes.test(input.message)) {
+  if (input.kind === "text" && yes.test(message)) {
     if (!pending || input.nonce !== pending.approval.nonce)
-      return "There’s no active preview to approve. Review your cart first.";
+      return hi
+        ? "Pehle apna cart review kijiye."
+        : "There’s no active preview to approve. Review your cart first.";
     const result = await call("place_order", {
       confirmationId: pending.confirmationId,
       confirmed: true,
@@ -102,6 +137,11 @@ export async function respond(
     state.orderId = order.orderId;
     emit({ type: "order", order });
     await call("view_cart");
+    if (hi)
+      return (
+        order.restaurant.name +
+        " par order place ho gaya! Updates yahin milenge."
+      );
     return (
       "Order placed at " +
       order.restaurant.name +
@@ -114,6 +154,12 @@ export async function respond(
     });
     state.orderId = order.orderId;
     emit({ type: "order", order });
+    if (hi)
+      return (
+        "Aapka order status hai " +
+        order.status.toLowerCase().replaceAll("_", " ") +
+        "."
+      );
     return (
       "Your order is " + order.status.toLowerCase().replaceAll("_", " ") + "."
     );
@@ -139,8 +185,6 @@ export async function respond(
     });
     return preview();
   }
-  const message =
-    input.kind === "text" ? input.message.trim().toLowerCase() : "";
   if (
     input.kind === "choose" ||
     (/^(?:add |order |the )?(first|second|third|1|2|3)( one)?$/.test(message) &&
@@ -163,7 +207,9 @@ export async function respond(
       message,
     )
   )
-    return "Okay, I haven’t placed an order.";
+    return hi
+      ? "Theek hai, order place nahi hua."
+      : "Okay, I haven’t placed an order.";
   if (
     /^(track|where is|status|order status|track my|cancel my order|cancel order)\b/.test(
       message,
@@ -181,7 +227,7 @@ export async function respond(
     return preview();
   if (/^(clear|empty) (the |my )?cart[!. ]*$/.test(message)) {
     await call("add_to_cart", { action: "clear" });
-    return "Your cart is empty now.";
+    return hi ? "Cart ab khaali hai." : "Your cart is empty now.";
   }
   const cart = await call("view_cart");
   if (/^(show|view|open)?\s*(my )?cart$/.test(message))
@@ -196,7 +242,9 @@ export async function respond(
   );
   emit({ type: "mode", mode });
   if (plan.intent === "clarify")
-    return "What kind of dish or cuisine are you in the mood for?";
+    return hi
+      ? "Aapko kaunsi dish ya cuisine chahiye?"
+      : "What kind of dish or cuisine are you in the mood for?";
   if ((plan.maxTotal ?? 1) <= 0 || (plan.quantity ?? 1) < 1)
     return "What quantity and budget should I use?";
   const rules = narrow(
@@ -215,7 +263,10 @@ export async function respond(
   };
   if (["set", "swap", "remove"].includes(plan.intent)) {
     const line = targetLine(cart, plan.target);
-    if (!line) return "Which dish would you like to change?";
+    if (!line)
+      return hi
+        ? "Kaunsi dish badalni hai?"
+        : "Which dish would you like to change?";
     if (plan.intent === "set" && !plan.quantity)
       return "How many servings would you like?";
     let replacementDishId: string | undefined;
@@ -303,6 +354,16 @@ export async function respond(
       .map((r) => ({ dish: r.topDish, restaurant: r.name }));
   }
   if (!offers.length) {
+    if (hi)
+      return (
+        "Aapki preferences ke hisaab se koi match nahi mila." +
+        (rules.extraAllergens.length
+          ? " Maine " +
+            rules.extraAllergens.join(", ") +
+            " wali dishes hata di hain."
+          : "") +
+        " Kya aur try karein?"
+      );
     const restrictionsText = rules.extraAllergens.length
       ? " I excluded dishes containing " +
         rules.extraAllergens.map((a) => a.replaceAll("_", " ")).join(", ") +
@@ -323,6 +384,10 @@ export async function respond(
     return addOffer(offers[0], plan, cart.version);
   state.suggestions = { offers, plan, version: cart.version };
   emit({ type: "offers", offers });
+  if (hi)
+    return offers.length === 1
+      ? "Ek option mila hai. Add dabakar cart check kijiye."
+      : "Yeh options mile hain. Kaunsa add karoon?";
   return offers.length === 1
     ? "I found one option that fits. Tap Add to review it in your cart."
     : "Here are a few options that fit your preferences. Which one would you like?";

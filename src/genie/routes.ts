@@ -56,7 +56,15 @@ export function genieRoutes(db: PrismaClient) {
       orderBy: { createdAt: "desc" },
       take: 10,
     });
+    const sharing = await db.cart.findUnique({
+      where: { userId },
+      select: { groupUntil: true },
+    });
     res.json({
+      groupUntil:
+        sharing?.groupUntil && sharing.groupUntil > new Date()
+          ? sharing.groupUntil
+          : null,
       cart,
       orders,
       mode: process.env.GEMINI_API_KEY ? "gemini" : "local",
@@ -96,7 +104,7 @@ export function genieRoutes(db: PrismaClient) {
         await delay(22);
       }
     } catch (error) {
-      emit({ type: "error", message: explain(error) });
+      emit({ type: "error", message: explain(error, session.state.hinglish) });
     } finally {
       session.busy = false;
       emit({ type: "done" });

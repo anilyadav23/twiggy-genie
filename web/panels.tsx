@@ -28,11 +28,14 @@ import {
 } from "./api";
 import type { Cart, Turn } from "../src/genie/protocol";
 import { EmptyBag } from "./visuals";
+import { Share } from "./group";
 export type Panel = "profile" | "orders" | "login" | "signup" | "cart" | null;
 export type Send = (turn: Turn, label: string) => void;
 const title = (s: string) =>
   s.charAt(0).toUpperCase() + s.slice(1).replaceAll("_", " ");
 export function Basket({
+  until,
+  change,
   cart,
   profile,
   panel,
@@ -41,6 +44,8 @@ export function Basket({
   close,
 }: {
   cart?: Cart;
+  until: string | null;
+  change: (v: string | null) => void;
   profile: Profile;
   panel: (v: Panel) => void;
   send: Send;
@@ -65,6 +70,7 @@ export function Basket({
         </button>
       </div>
       <div className="basketContent">
+        <Share cart={cart} until={until} change={change} busy={busy} />
         {!cart || !count ? (
           <div className="empty">
             <EmptyBag />

@@ -169,50 +169,57 @@ export function editCart(db: PrismaClient, userId: string, edit: Edit) {
   return db.$transaction(async (tx) => {
     // All edits for an account serialize with each other and with profile updates.
     await lockAccount(tx, userId);
-    const { profile, state } = await readCart(tx, userId);
-    if (
-      edit.expectedVersion !== undefined &&
-      edit.expectedVersion !== state.version
-    )
-      throw new CommerceError(
-        409,
-        "STALE_CART",
-        "Refresh the cart and retry.",
-        { version: state.version },
-      );
-
-    const next = await propose(tx, state, edit);
-    const summary = summarizeCart(profile, next);
-    // Deletion stays available if a changed profile or closure invalidates multiple lines.
-    const first = summary.issues[0];
-    if (first && edit.action !== "remove" && edit.action !== "clear") {
-      throw new CommerceError(422, first.code, "Cart change rejected.", {
-        issues: summary.issues,
-        proposedTotal: summary.total,
-        requiresExtraConfirmation: summary.requiresExtraConfirmation,
-        etaMinutes: summary.etaMinutes,
-        rules: summary.rules,
-      });
-    }
-    // A cart has at most 25 distinct dishes. Persist the validated snapshot atomically.
-    await tx.cartItem.deleteMany({ where: { userId } });
-    await tx.cart.update({
-      where: { userId },
-      data: {
-        restaurantId: next.restaurant?.id ?? null,
-        version: next.version,
-        ...next.limits,
-      },
-    });
-    if (next.items.length)
-      await tx.cartItem.createMany({
-        data: next.items.map(({ dish, quantity }) => ({
-          userId,
-          restaurantId: dish.restaurantId,
-          dishId: dish.id,
-          quantity,
-        })),
-      });
-    return summary;
+    return editLockedCart(tx, userId, edit);
   });
+}
+
+// Caller must hold the owner's account lock, including when authorizing a guest.
+export async function editLockedCart(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  edit: Edit,
+) {
+  const { profile, state } = await readCart(tx, userId);
+  if (
+    edit.expectedVersion !== undefined &&
+    edit.expectedVersion !== state.version
+  )
+    throw new CommerceError(409, "STALE_CART", "Refresh the cart and retry.", {
+      version: state.version,
+    });
+
+  const next = await propose(tx, state, edit);
+  const summary = summarizeCart(profile, next);
+  // Deletion stays available if a changed profile or closure invalidates multiple lines.
+  const first = summary.issues[0];
+  if (first && edit.action !== "remove" && edit.action !== "clear") {
+    throw new CommerceError(422, first.code, "Cart change rejected.", {
+      issues: summary.issues,
+      proposedTotal: summary.total,
+      requiresExtraConfirmation: summary.requiresExtraConfirmation,
+      etaMinutes: summary.etaMinutes,
+      rules: summary.rules,
+    });
+  }
+  // A cart has at most 25 distinct dishes. Persist the validated snapshot atomically.
+  await tx.cartItem.deleteMany({ where: { userId } });
+  await tx.cart.update({
+    where: { userId },
+    data: {
+      restaurantId: next.restaurant?.id ?? null,
+      ...(!next.items.length ? { groupHash: null, groupUntil: null } : {}),
+      version: next.version,
+      ...next.limits,
+    },
+  });
+  if (next.items.length)
+    await tx.cartItem.createMany({
+      data: next.items.map(({ dish, quantity }) => ({
+        userId,
+        restaurantId: dish.restaurantId,
+        dishId: dish.id,
+        quantity,
+      })),
+    });
+  return summary;
 }

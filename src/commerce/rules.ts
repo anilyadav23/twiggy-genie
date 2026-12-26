@@ -83,7 +83,7 @@ export type Rules = ReturnType<typeof effectiveRules>;
 
 export function dishIssue(
   dish: Pick<Dish, "vegType" | "jainFriendly" | "allergens">,
-  rules: Rules,
+  rules: Pick<Rules, "diet" | "allergens">,
 ) {
   if (!Array.isArray(dish.allergens)) return "UNKNOWN_ALLERGENS";
   if (

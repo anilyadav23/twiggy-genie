@@ -107,32 +107,35 @@ try {
   await call("add_to_cart", { dishId: "D0002" }, /DIET_CONFLICT/);
   assert.equal((await call("view_cart")).total, 0);
   await call("place_order", {}, /Invalid arguments/);
-  const stream = await request(
-    "/api/genie/chat",
-    post(
-      {
-        kind: "text",
-        message: "Order a spicy dosa under ₹300 in 30 minutes without peanuts",
-      },
-      auth,
-    ),
-  );
-  assert.match(stream.headers.get("content-type") ?? "", /text\/event-stream/);
-  const events = (await stream.text())
-    .trim()
-    .split(/\r?\n\r?\n/)
-    .map((line) => JSON.parse(line.replace(/^data: /, "")));
-  assert.equal(events.at(-1)?.type, "done");
-  const mode = events.find((e) => e.type === "mode")?.mode;
-  console.log("Chat planner:", mode);
-  if (flag)
-    assert.equal(
-      mode,
-      "gemini",
-      "Gemini was required but the planner did not return a validated function call",
+  async function chat(message) {
+    const stream = await request(
+      "/api/genie/chat",
+      post({ kind: "text", message }, auth),
     );
-  assert(["gemini", "local"].includes(mode), "Unexpected model fallback");
-  assert(!events.some((e) => ["error", "order"].includes(e.type)));
+    assert.match(
+      stream.headers.get("content-type") ?? "",
+      /text\/event-stream/,
+    );
+    const events = (await stream.text())
+      .trim()
+      .split(/\r?\n\r?\n/)
+      .map((line) => JSON.parse(line.replace(/^data: /, "")));
+    assert.equal(events.at(-1)?.type, "done");
+    const mode = events.find((e) => e.type === "mode")?.mode;
+    console.log("Chat planner:", mode);
+    if (flag)
+      assert.equal(
+        mode,
+        "gemini",
+        "Gemini was required but the planner did not return a validated function call",
+      );
+    assert(["gemini", "local"].includes(mode), "Unexpected model fallback");
+    assert(!events.some((e) => ["error", "order"].includes(e.type)));
+    return events;
+  }
+  const events = await chat(
+    "Order a spicy dosa under ₹300 in 30 minutes without peanuts",
+  );
   const quote = events.find((e) => e.type === "approval")?.approval;
   assert(quote && quote.total < 300 && quote.etaMinutes <= 30 && !quote.extra);
   assert(
@@ -150,6 +153,49 @@ try {
     "INR. No order placed.",
   );
   await call("add_to_cart", { action: "clear", expectedVersion: cart.version });
+  const mixed = await chat("Mujhe ek dessert chahiye");
+  const review = mixed.find((e) => e.type === "approval")?.approval;
+  assert(review && review.total > 0);
+  assert.match(
+    mixed
+      .filter((e) => e.type === "text")
+      .map((e) => e.text)
+      .join(""),
+    /Cart check kar lijiye/,
+  );
+  const { invite } = await (
+    await request(
+      "/api/group/start",
+      post({ version: review.version }, auth),
+      201,
+    )
+  ).json();
+  try {
+    const group = await (
+      await request("/api/group/view", post({ invite }))
+    ).json();
+    assert.equal(group.total, review.total);
+    assert(!("address" in group || "userId" in group));
+    const dish = group.menu.find((d) => d.available);
+    assert(dish, "Expected room in the demo budget for a guest dish");
+    await request(
+      "/api/group/add",
+      post({ invite, dishId: dish.id, version: group.version }),
+    );
+    const updated = await call("view_cart");
+    assert.equal(updated.total, review.total + dish.price);
+    assert(updated.version > review.version);
+  } finally {
+    await request("/api/group/end", post({}, auth));
+  }
+  await request("/api/group/view", post({ invite }), 410);
+  await call("add_to_cart", {
+    action: "clear",
+    expectedVersion: (await call("view_cart")).version,
+  });
+  console.log(
+    "Verified Hinglish preview, guest addition, host cart and link revocation.",
+  );
 } finally {
   await client.close();
   await request("/api/auth/logout", post({}, auth), 204);

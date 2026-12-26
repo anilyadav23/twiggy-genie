@@ -41,9 +41,23 @@ With evaluation tokens enabled, a fresh tab starts with a demo profile in Bengal
 
 Try “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian”. Expand the tool trace to see the restaurant search, cart update and preview. Try “make it two” to check the whole-cart limit. Review the cart again after an edit. For a different flow, clear the cart, ask “Show me spicy paneer”, choose a dish, then ask “swap the paneer for something less spicy”. The catalogue and current budget determine whether a replacement is available.
 
+### Voice and Hinglish
+
+Pick **English** or **Hinglish** below the composer, then tap the microphone. Review the transcript, especially prices and exclusions, before sending it. Genie can read back the reply after dictation. Use the speaker on a reply to play or stop it. Spoken previews omit the delivery address. Speech support and pronunciation depend on your browser and device. Your browser may use an external speech service. Typing works without microphone permission.
+
+Try “Masala dosa dikhao”, then “pehla wala” and “isko do kar do” if the budget allows. “Abhi nahi” declines the preview. “Cart review karo” asks for a fresh one. Send “haan” or “हाँ” only when ready to order. The local parser handles common Roman Hindi and Devanagari phrases, including “Mujhe 300 rupaye se kam mein kuch teekha veg chahiye 30 minute mein bina moongfali”. It has a limited vocabulary, and some replies are in English.
+
+### Share a group order
+
+1. Start with an empty cart and try “Mujhe ek dessert chahiye”. In the cart, choose **Start a group order**, **Create link**, then **Copy link**.
+2. Send the link privately. Anyone with it can view cart items and totals and add one serving at a time from the same restaurant without signing up. Guests can filter their own choices by diet and allergens. Those filters apply to their additions only. The host's restrictions and budget apply to the entire cart.
+3. Edits invalidate the previous preview. Choose **Close group** to stop additions, review the final cart and confirm as the host. Guests cannot remove items, see the delivery address or check out. The group shares one simulated order with no payment splitting.
+
+Links last up to an hour. After a reload, **Replace link** creates a new invitation and disables the old one. Clearing the cart or placing the order also ends sharing.
+
 ### Model setup
 
-Without a key, local mode handles common dishes, quantities, exclusions, price, spice, delivery time and a few Hinglish phrases. It has a limited vocabulary. For [Gemini function calling](https://aistudio.google.com/docs/function-calling), set `GEMINI_API_KEY` in the ignored server `.env`, optionally change `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), then restart the server. Keep the key out of the browser. When enabled, the planner sends the current food request and cart dish names to Gemini. Avoid entering personal details in chat.
+The local planner works without a key. For [Gemini function calling](https://aistudio.google.com/docs/function-calling), set `GEMINI_API_KEY` in the ignored server `.env`, optionally change `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), then restart the server. Keep the key out of the browser. When enabled, the planner sends the current food request and cart dish names to Gemini. Avoid entering personal details in chat.
 
 Gemini can propose a typed `plan_meal` call. The server validates its arguments, combines them with locally detected restrictions and falls back to local mode on a timeout or invalid response. The chat header shows the mode. The model has no checkout or cancellation tool. The application streams tool activity and server-written replies. The [Genie tests](test/genie.test.ts) use mocked Gemini responses and a real local MCP connection. They do not require a paid API call.
 
@@ -51,7 +65,7 @@ Gemini can propose a typed `plan_meal` call. The server validates its arguments,
 
 - Authenticated `POST /api/genie/chat` accepts a [typed turn](src/genie/protocol.ts) and streams server-sent events for tool activity, suggestions, cart changes, previews, order updates and reply text. The agent asks one question for ambiguous requests. The microphone fills the composer where browser speech recognition is supported.
 - The browser shows the restaurant, quantities, total, address and ETA before asking for approval. A separate “yes” or button click returns a one-use nonce for that preview. Any intervening turn invalidates it. Totals above ₹2,000 need another approval with a new nonce. MCP confirmation and challenge IDs stay on the server.
-- `GET /api/genie/state` reads the cart through MCP and the last ten order summaries from PostgreSQL. The cart also refreshes on focus and every 15 seconds while visible. `GET /api/genie/orders/:id/stream` checks `track_order` every two seconds and streams status through delivery or cancellation.
+- `GET /api/genie/state` reads the cart through MCP and the last ten order summaries from PostgreSQL. The cart also refreshes on focus and every 15 seconds while visible, or every four seconds while sharing. `GET /api/genie/orders/:id/stream` checks `track_order` every two seconds and streams status through delivery or cancellation.
 - Suggestions and pending approvals live in memory per session for up to 30 idle minutes, subject to earlier session and quote expiry. A server restart requires a fresh preview. Run a single server instance until this state moves to shared storage.
 
 ## Authentication and profiles
@@ -291,9 +305,9 @@ The command prints individual outcomes and aggregate metrics, then writes `.loca
 | Cases with violations | 0 | 0 |
 | Chat turns / simulated orders | 48 / 5 | 19 / 9 |
 | Total MCP calls / mean per case | 99 / 2.48 | 72 / 8.00 |
-| Mean first turn | 488.90 ms | 353.00 ms |
-| Mean latency per case | 564.77 ms | 796.33 ms |
-| Median / p95 per case | 558 / 1,167 ms | 765 / 1,111 ms |
+| Mean first turn | 458.50 ms | 345.89 ms |
+| Mean latency per case | 539.27 ms | 800.67 ms |
+| Median / p95 per case | 510 / 1,180 ms | 776 / 1,110 ms |
 | Model calls / tokens / model cost | 0 / 0 / $0 | 0 / 0 / $0 |
 
 Latency sums each chat request through the end of its SSE stream, including reply pacing and follow-up turns. It excludes account setup, grading queries, simulated user thinking time and cleanup. Percentiles use nearest rank. Each MCP call counts once at its start, including retries or failures. Cases run sequentially against local PostgreSQL, so the timings do not predict hosted model latency.
@@ -339,8 +353,8 @@ Use the web service's HTTPS origin as the base URL. Create a bearer token with `
 npm run smoke -- https://twiggy-genie-jgjs.onrender.com
 ```
 
-The smoke check creates a fresh demo account, verifies all eight tool schemas, checks authentication and origin rejection, searches the catalogue, checks allergy and diet rejection, and verifies a cart preview across Genie and MCP. It clears the test cart and revokes the session without placing an order.
+The smoke check creates a fresh demo account, verifies all eight tool schemas, checks authentication and origin rejection, searches the catalogue, checks allergy and diet rejection, and verifies a cart preview across Genie and MCP. It also tests a Hinglish request, an anonymous guest addition and link revocation. It clears the test cart and revokes the session without placing an order.
 
 ### Enable the hosted model
 
-The deployment defaults to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://twiggy-genie-jgjs.onrender.com --gemini` to require a validated Gemini plan. A missing key or fallback fails this check. This sends one test request to Gemini and can incur a charge.
+The deployment defaults to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://twiggy-genie-jgjs.onrender.com --gemini` to require validated Gemini plans. A missing key or fallback fails this check. This sends two test requests to Gemini and can incur a charge.

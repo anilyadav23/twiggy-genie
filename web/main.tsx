@@ -22,6 +22,8 @@ import {
 import { Basket, Modal, type Panel, type Send } from "./panels";
 import { Brand, Welcome } from "./visuals";
 import { Composer, Message } from "./chat";
+import { Guest } from "./group";
+import { speak, spokenReply } from "./voice";
 import type { Cart, Order } from "../src/genie/protocol";
 import "./style.css";
 
@@ -33,18 +35,68 @@ function App() {
   const [notice, warn] = useState("");
   const [mode, modeSet] = useState("");
   const [cart, setCart] = useState<Cart>();
+  const [groupUntil, sharing] = useState<string | null>(null);
   const [orders, history] = useState<Snapshot["orders"]>([]);
   const [live, update] = useState<Record<string, Order>>({});
   const [watch, follow] = useState("");
   const scroll = useRef<HTMLDivElement>(null);
   const lock = useRef(false);
   const sequence = useRef(0);
+  const [lang, language] = useState("en-IN");
+  const [playing, play] = useState("");
+  const [voiceError, voiceWarn] = useState("");
+  const pendingRead = useRef(false);
+  const player = useRef(0);
+  function quiet() {
+    player.current++;
+    window.speechSynthesis?.cancel();
+    play("");
+    voiceWarn("");
+  }
+  function listen(entry: Entry) {
+    quiet();
+    if (playing === entry.id) return;
+    const id = player.current;
+    play(entry.id);
+    const done = () => {
+      if (player.current === id) play("");
+    };
+    speak(
+      spokenReply(
+        entry,
+        !!entry.approval && entry.approval.version !== cart?.version,
+      ),
+      lang,
+      done,
+      () => {
+        if (player.current === id) {
+          done();
+          voiceWarn(
+            "Speech playback unavailable. Try another voice or browser.",
+          );
+        }
+      },
+    );
+  }
+  useEffect(() => {
+    if (!busy && pendingRead.current && entries.length) {
+      pendingRead.current = false;
+      listen(entries.at(-1)!);
+    }
+  }, [busy, entries]);
+  useEffect(
+    () => () => {
+      window.speechSynthesis?.cancel();
+    },
+    [],
+  );
   const id = () => crypto.randomUUID();
   async function refresh() {
     const version = ++sequence.current;
     const state = await api<Snapshot>("genie/state");
     if (version !== sequence.current) return;
     setCart(state.cart);
+    sharing(state.groupUntil);
     history(state.orders);
     modeSet((m) => m || state.mode);
   }
@@ -82,13 +134,13 @@ function App() {
       if (!lock.current && !document.hidden)
         void refresh().catch((e) => warn(e.message));
     };
-    const timer = setInterval(sync, 15000);
+    const timer = setInterval(sync, groupUntil ? 4000 : 15000);
     window.addEventListener("focus", sync);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", sync);
     };
-  }, [profile]);
+  }, [profile, groupUntil]);
   useEffect(() => {
     if (!watch) return;
     const controller = new AbortController();
@@ -115,6 +167,7 @@ function App() {
   }, [entries, busy]);
   const send: Send = async (turn, label) => {
     if (lock.current || !profile) return;
+    quiet();
     show(null);
     warn("");
     loading(true);
@@ -248,7 +301,13 @@ function App() {
                       ? "Local mode · Gemini unavailable"
                       : "Local mode"}
                 </span>
-                <button disabled={busy} onClick={() => set([])}>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    quiet();
+                    set([]);
+                  }}
+                >
                   <SquarePen size={15} />
                   New chat
                 </button>
@@ -263,6 +322,11 @@ function App() {
                     <Message
                       key={e.id}
                       entry={e}
+                      playing={playing === e.id}
+                      listen={() => listen(e)}
+                      outdated={
+                        !!e.approval && e.approval.version !== cart?.version
+                      }
                       send={send}
                       last={i === entries.length - 1}
                       busy={busy}
@@ -278,7 +342,20 @@ function App() {
                 <button onClick={() => location.reload()}>Reload</button>
               </p>
             )}
-            <Composer submit={text} busy={busy || !profile} />
+            <Composer
+              lang={lang}
+              language={(v) => {
+                quiet();
+                language(v);
+              }}
+              voiceError={voiceError}
+              quiet={quiet}
+              submit={(value, spoken) => {
+                pendingRead.current = spoken;
+                text(value);
+              }}
+              busy={busy || !profile}
+            />
           </div>
         </main>
         {panel === "cart" && (
@@ -292,6 +369,11 @@ function App() {
           <Basket
             send={send}
             cart={cart}
+            until={groupUntil}
+            change={(until) => {
+              sequence.current++;
+              sharing(until);
+            }}
             panel={show}
             profile={active}
             busy={busy}
@@ -320,4 +402,17 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+function Root() {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const update = () => setHash(location.hash);
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  return hash.startsWith("#join=") ? (
+    <Guest key={hash} invite={hash.slice(6)} />
+  ) : (
+    <App />
+  );
+}
+createRoot(document.getElementById("root")!).render(<Root />);

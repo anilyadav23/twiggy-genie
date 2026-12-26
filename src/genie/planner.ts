@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { foodRequest } from "./hinglish.js";
 import { channel } from "node:diagnostics_channel";
 import { Allergen, Diet } from "../generated/prisma/enums.js";
 
@@ -85,7 +86,7 @@ const dietRank = { jain: 0, veg: 1, eggetarian: 2, nonveg: 3 };
 const lower = (a?: number, b?: number) =>
   a === undefined ? b : b === undefined ? a : Math.min(a, b);
 export function localPlan(message: string): Plan {
-  const raw = message.toLowerCase();
+  const raw = foodRequest(message);
   // A restaurant name may itself contain a dish ("Dosa House"). Keep the two searches separate.
   const source = raw.match(
     /\bfrom\s+([^,!?;.]+?)(?=\s+(?:under|within|for|without|in \d|please|and|whatever)\b|[,!?;.]|$)/,
@@ -125,7 +126,14 @@ export function localPlan(message: string): Plan {
       "\\b)*",
     "g",
   );
-  const excluded = (s.match(exclusions) ?? []).join(" ");
+  const suffixExclusions = new RegExp(
+    "\\b" + anyAllergen + "(?: (?:and |or |& )" + anyAllergen + ")* nahi\\b",
+    "g",
+  );
+  const excluded = [
+    ...(s.match(exclusions) ?? []),
+    ...(s.match(suffixExclusions) ?? []),
+  ].join(" ");
   for (const a of Object.values(Allergen)) {
     const match = "(?:" + allergyWords[a] + ")";
     if (
@@ -163,7 +171,10 @@ export function localPlan(message: string): Plan {
   function food(text: string) {
     return dishes.find((d) =>
       new RegExp("\\b" + d + "s?\\b").test(
-        text.replace(exclusions, "").replace(/\begg[- ]free\b/g, ""),
+        text
+          .replace(exclusions, "")
+          .replace(suffixExclusions, "")
+          .replace(/\beggs?(?:[- ]free| nahi)\b/g, ""),
       ),
     );
   }

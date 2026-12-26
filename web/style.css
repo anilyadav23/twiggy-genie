@@ -333,6 +333,48 @@ footer small {
 footer small svg {
   color: #518577;
 }
+.voiceHelp {
+  gap: 12px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.voiceHelp label,
+.voiceHelp span,
+.readReply {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.voiceHelp label {
+  font-weight: 640;
+  color: var(--dark);
+  padding-right: 10px;
+  border-right: 1px solid var(--line);
+}
+.voiceHelp select {
+  cursor: pointer;
+  outline-offset: 2px;
+}
+.readReply {
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--teal);
+}
+.readReply:hover {
+  background: var(--tint);
+}
+@media (max-width: 470px) {
+  .voiceHelp label {
+    border: 0;
+    padding: 0;
+  }
+  .voiceHelp span {
+    justify-content: center;
+    text-align: center;
+  }
+}
 aside {
   width: clamp(335px, 29%, 440px);
   padding: clamp(24px, 2.6vw, 46px);

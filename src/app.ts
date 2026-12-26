@@ -1,4 +1,5 @@
 import { commerceRoutes } from "./commerce/routes.js";
+import { guestRoutes, hostRoutes } from "./commerce/group.js";
 import { mcpEndpoint } from "./mcp/http.js";
 import { genieRoutes } from "./genie/routes.js";
 import { resolve } from "node:path";
@@ -113,6 +114,7 @@ export function createApp(db: PrismaClient) {
   }
 
   const privateApi = express.Router();
+  app.use("/api/group", guestRoutes(db));
   privateApi.use(async (req, res, next) => {
     const session = await authenticate(db, req.get("authorization"));
     if (!session) {
@@ -148,6 +150,7 @@ export function createApp(db: PrismaClient) {
     res.sendStatus(204);
   });
   privateApi.use(commerceRoutes(db));
+  privateApi.use("/group", hostRoutes(db));
   if (process.env.NODE_ENV === "production")
     privateApi.post(
       "/genie/chat",

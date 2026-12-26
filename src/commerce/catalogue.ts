@@ -1,4 +1,5 @@
 import type { PrismaClient } from "../generated/prisma/client.js";
+type Reader = Pick<PrismaClient, "user" | "restaurant">;
 import type { Filters } from "./input.js";
 import {
   CommerceError,
@@ -13,7 +14,7 @@ import {
 } from "./rules.js";
 
 export async function catalogue(
-  db: PrismaClient,
+  db: Reader,
   userId: string,
   f: Filters,
   restaurantId?: string,
@@ -132,7 +133,7 @@ export async function searchRestaurants(
   return { rules, restaurants };
 }
 export async function getMenu(
-  db: PrismaClient,
+  db: Reader,
   userId: string,
   id: string,
   f: Filters,

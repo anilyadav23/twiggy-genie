@@ -1,0 +1,217 @@
+// Hindi speech recognition often returns Devanagari even for mixed-language orders.
+// Only translate known food and command words. Unknown phrases never count as consent.
+const words: Record<string, string> = {
+  मुझे: "mujhe",
+  एक: "ek",
+  दो: "do",
+  तीन: "teen",
+  चार: "chaar",
+  पांच: "paanch",
+  पाँच: "paanch",
+  सौ: "sau",
+  तीस: "30",
+  बीस: "20",
+  पचास: "50",
+  तीखा: "teekha",
+  तीखी: "teekhi",
+  तीखे: "teekhe",
+  कम: "kam",
+  ज्यादा: "zyada",
+  ज़्यादा: "zyada",
+  हल्का: "halka",
+  मीठा: "meetha",
+  कुछ: "kuch",
+  शाकाहारी: "veg",
+  वेज: "veg",
+  वेजिटेरियन: "veg",
+  नॉन: "non",
+  जैन: "jain",
+  खाना: "food",
+  चाहिए: "chahiye",
+  चाहिये: "chahiye",
+  मूंगफली: "peanuts",
+  मूँगफली: "peanuts",
+  अंडा: "egg",
+  अंडे: "egg",
+  दूध: "milk",
+  बिना: "bina",
+  नहीं: "nahi",
+  मत: "mat",
+  डालना: "dalna",
+  डालो: "daalo",
+  से: "se",
+  एलर्जी: "allergy",
+  है: "hai",
+  रुपये: "rupees",
+  रुपए: "rupees",
+  रुपया: "rupees",
+  के: "ke",
+  में: "mein",
+  अंदर: "andar",
+  तक: "tak",
+  मिनट: "minutes",
+  और: "aur",
+  या: "ya",
+  मसाला: "masala",
+  डोसा: "dosa",
+  दोसा: "dosa",
+  पनीर: "paneer",
+  बिरयानी: "biryani",
+  इडली: "idli",
+  चिकन: "chicken",
+  दाल: "dal",
+  चावल: "rice",
+  पराठा: "paratha",
+  नूडल्स: "noodles",
+  चाइनीज: "chinese",
+  चाइनीज़: "chinese",
+  कार्ट: "cart",
+  ऑर्डर: "order",
+  आर्डर: "order",
+  करो: "karo",
+  कर: "kar",
+  मंगाओ: "mangwao",
+  दिखाओ: "dikhao",
+  बताओ: "batao",
+  हटाओ: "hatao",
+  इसको: "isko",
+  इसे: "ise",
+  पहला: "pehla",
+  दूसरा: "dusra",
+  तीसरा: "teesra",
+  वाला: "wala",
+  हाँ: "haan",
+  हां: "haan",
+  जी: "ji",
+  अभी: "abhi",
+  कहाँ: "kahan",
+  कहां: "kahan",
+  मेरा: "mera",
+  कैंसिल: "cancel",
+  रद्द: "cancel",
+};
+const numbers: Record<string, string> = {
+  ek: "1",
+  do: "2",
+  teen: "3",
+  chaar: "4",
+  char: "4",
+  paanch: "5",
+  panch: "5",
+};
+export function romanize(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/[०-९]/g, (n) => String(n.charCodeAt(0) - 0x966))
+    .replace(/[अ-हक़-य़][\u0900-\u0963]*/gu, (w) => words[w] ?? w)
+    .replace(/[।॥]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+export const isHinglish = (s: string) =>
+  /[\u0900-\u097f]|\b(mujhe|chahiye|chahie|karo|karna|kar do|kar dena|bina|wala|wali|mein|nahi|nahin|haan|dikhao|dikha do|batao|mangwao|mangao|lao|de do|bhejo|kuch|teekha|tikha|teekhi|kam|hatao|hata do|nikaal do|kya|kahan|kaha|pehla|dusra|teesra|andar|tak|rupaye|moongfali|shakahari|badlo|badal do|ki jagah)\b/i.test(
+    s,
+  );
+
+export function command(text: string) {
+  const s = romanize(text)
+    .replace(/[!.]+$/g, "")
+    .trim();
+  if (
+    /^(ji )?(haan|han)( ji| please|,? (order |confirm )?kar (do|dijiye))?$/.test(
+      s,
+    )
+  )
+    return "yes";
+  if (
+    /^(abhi )?(nahi|nahin|(order )?mat (karo|karna)|rehne do|ruk jao)$/.test(s)
+  )
+    return "no";
+  if (/^(mera )?order (kaha[n]? hai|track karo|status batao)$/.test(s))
+    return "track";
+  if (/^(mera )?order cancel (karo|kar do)$/.test(s)) return "cancel my order";
+  if (/^cart (khali|khaali|clear) (karo|kar do)$/.test(s)) return "clear cart";
+  if (/^(mera )?cart dikhao$/.test(s)) return "view cart";
+  if (/^(order |cart )?(review|preview|checkout)( karo| dikhao)?$/.test(s))
+    return "preview";
+  const choice = s.match(
+    /^(pehla|pahla|dusra|doosra|teesra|tisra)( wala| wali)?( add karo| kar do)?$/,
+  )?.[1];
+  if (choice)
+    return choice.startsWith("p")
+      ? "first"
+      : choice.startsWith("d")
+        ? "second"
+        : "third";
+  return s;
+}
+
+export function foodRequest(text: string) {
+  let s = romanize(text);
+  if (
+    !isHinglish(text) &&
+    !/\b(ek|teen|chaar|paanch|halka|teekhe|tikhi|doodh|anda|sau)\b/.test(s)
+  )
+    return s;
+  s = s
+    .replace(
+      /\b(ek|do|teen|chaar|char|paanch|panch) sau\b/g,
+      (_, n) => numbers[n] + "00",
+    )
+    .replace(/\b(tees|tis) min/g, "30 min")
+    .replace(/\b(?:moong|mung)pha?li\b|\b(?:moong|mung)fali\b/g, "peanut")
+    .replace(/\b(?:doodh|dudh)\b/g, "milk")
+    .replace(/\b(?:anda|ande)\b/g, "egg")
+    .replace(/\b(?:aur|ya)\b/g, "and")
+    .replace(
+      /\b(ke bina|nahi[n]?|mat (?:dalna|daalna|daalo|dalo)|se allergy)\b/g,
+      "nahi",
+    )
+    .replace(
+      /\b(kam (?:t[e]?ikhi?|teekha|teekhi|teekhe|spicy|mirch)|halka|halki)\b/g,
+      "mild",
+    )
+    .replace(
+      /\b(?:teekha|teekhi|teekhe|tikha|tikhi|chatpata|masaledar)\b/g,
+      "spicy",
+    )
+    .replace(/\b(?:rupaye|rupay|rupaiye)\b/g, "rupees")
+    .replace(
+      /(?:₹\s*)?(\d+)\s*(?:rupees|rs)?\s*se kam\b(?:\s+(?:mein|me)\b)?/g,
+      "under $1",
+    )
+    .replace(
+      /(?:₹\s*)?(\d+)\s*(?:rupees|rs)?\s*(?:ke andar|tak|mein|me)\b/g,
+      "within $1",
+    );
+  const count = s.match(
+    /^(?:(?:ise|isko|quantity|usko) )?(ek|do|teen|chaar|char|paanch|panch|\d{1,2}) (?:kar do|karo|kar dena)$/,
+  )?.[1];
+  if (count) return "make it " + (numbers[count] ?? count);
+  if (/\b(?:hatao|hata do|nikaal do)\b/.test(s)) return "remove " + s;
+  if (/\b(?:ki jagah|ko badlo|badal do|replace karo)\b/.test(s))
+    return (
+      "swap " +
+      s
+        .replace(/\b(?:ki jagah|ko badlo|badal do|replace karo)\b/, "for")
+        .replace(/\bmild\b/, "less spicy")
+    );
+  if (/^(?:isko |ise |thoda )?mild (?:karo|kar do)$/.test(s))
+    return "swap for less spicy";
+  const browse = /\b(dikhao|batao|suggest|options|dikha do)\b/.test(s);
+  const add =
+    /\b(mujhe|chahiye|chahie|order|add|lao|mangwao|mangao|bhejo|daalo|de do)\b/.test(
+      s,
+    );
+  s = s
+    .replace(
+      /\b(?:mujhe|chahiye|chahie|order|add|lao|mangwao|mangao|bhejo|daalo|de do|kar do|karo|kar dena)\b/g,
+      " ",
+    )
+    .trim();
+  s = s.replace(
+    /\b(ek|do|teen|chaar|char|paanch|panch)\b/g,
+    (_, n) => numbers[n]!,
+  );
+  return (browse ? "show me " : add ? "order " : "") + s;
+}

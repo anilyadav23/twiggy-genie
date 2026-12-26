@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { db, request, url, evalUser } from "./helpers.js";
 import { localPlan, planTurn } from "../src/genie/planner.js";
+import { command } from "../src/genie/hinglish.js";
+import { spokenReply } from "../web/voice.js";
 import type { Event, Turn } from "../src/genie/protocol.js";
 delete process.env.GEMINI_API_KEY;
 async function chat(token: string, turn: Turn | string) {
@@ -41,6 +43,73 @@ async function chat(token: string, turn: Turn | string) {
     tools: events.filter((e) => e.type === "tool").map((t) => t.name),
   };
 }
+test("Hindi dictation and Roman Hinglish extract the same cap, exclusions, spice and ETA", () => {
+  for (const text of [
+    "Mujhe 300 rupaye se kam mein kuch teekha veg chahiye 30 minute mein bina moongfali",
+    "मुझे तीन सौ रुपये से कम में कुछ तीखा वेज चाहिए ३० मिनट में बिना मूंगफली",
+  ]) {
+    const p = localPlan(text);
+    assert.equal(p.intent, "add");
+    assert.equal(p.maxTotal, 299);
+    assert.equal(p.diet, "veg");
+    assert.equal(p.maxEtaMinutes, 30);
+    assert.equal(p.minSpice, 4);
+    assert.deepEqual(p.allergens, ["peanut"]);
+  }
+  assert.equal(localPlan("mujhe do masala dosa chahiye").quantity, 2);
+  assert.equal(localPlan("kam teekha paneer dikhao").maxSpice, 2);
+  assert.equal(localPlan("paneer hata do").intent, "remove");
+  assert.equal(localPlan("dosa nikaal do").intent, "remove");
+  assert.equal(localPlan("paneer ki jagah dosa").dish, "dosa");
+  assert.equal(localPlan("isko kam teekha kar do").intent, "swap");
+  assert.deepEqual(
+    localPlan("dosa chahiye doodh aur moongfali nahi").allergens?.sort(),
+    ["dairy", "peanut"],
+  );
+  assert.equal(command("order mat karo"), "no");
+  for (const phrase of ["haan?", "yes?", "हाँ?", "ha", "haan lekin ruko"]) {
+    assert.notEqual(command(phrase), "yes");
+  }
+});
+test("Hinglish choice, quantity, refusal and separate Hindi approval use the normal checkout gate", async () => {
+  const { token, user } = await evalUser("veg");
+  await request("/api/profile", 200, { budget: 1200 }, token, "PATCH");
+  const suggestions = await chat(token, "Masala dosa dikhao");
+  assert.ok(suggestions.offers?.length);
+  assert.match(suggestions.text, /mila|mile/);
+  const cart = await chat(token, "pehla wala");
+  assert.ok(cart.approval);
+  const reply = {
+    id: "test",
+    question: "pehla wala",
+    text: cart.text,
+    tools: [],
+    approval: { ...cart.approval, address: "private street" },
+  };
+  assert.ok(spokenReply(reply).includes(cart.approval.total + " rupees"));
+  assert.doesNotMatch(spokenReply(reply), /private street/);
+  assert.equal(
+    spokenReply(reply, true),
+    "The cart changed. Please review it again.",
+  );
+  const changed = await chat(token, "isko do kar do");
+  assert.equal(changed.approval?.items[0]?.quantity, 2);
+  const no = await chat(token, {
+    kind: "text",
+    message: "abhi nahi",
+    nonce: changed.approval!.nonce,
+  });
+  assert.equal(no.order, undefined);
+  assert.equal(await db.order.count({ where: { userId: user.id } }), 0);
+  const review = await chat(token, "cart review karo");
+  const confirmed = await chat(token, {
+    kind: "text",
+    message: "हाँ",
+    nonce: review.approval!.nonce,
+  });
+  assert.ok(confirmed.order);
+  assert.match(confirmed.text, /ho gaya/);
+});
 test("chat streams the brief, rechecks budget and requires a fresh approval after edits", async () => {
   const { token, user } = await evalUser("veg");
   const initial = await chat(

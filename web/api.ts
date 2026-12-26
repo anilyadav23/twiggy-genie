@@ -5,7 +5,7 @@ import type {
   Offer,
   Approval,
   ToolEvent,
-} from "../src/genie/protocol";
+} from "../src/genie/protocol.js";
 export type Profile = {
   email: string | null;
   city: string;
@@ -22,7 +22,12 @@ export type Past = {
   createdAt: string;
   status: string;
 };
-export type Snapshot = { cart: Cart; orders: Past[]; mode: string };
+export type Snapshot = {
+  cart: Cart;
+  orders: Past[];
+  mode: string;
+  groupUntil: string | null;
+};
 export type Entry = {
   id: string;
   question: string;

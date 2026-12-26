@@ -5,6 +5,7 @@ export type Dish = Cart["items"][number]["dish"];
 export type Order = z.infer<typeof schema.receipt>;
 export type Offer = { dish: Dish; restaurant: string };
 export type Approval = {
+  version: number;
   nonce: string;
   total: number;
   extra: boolean;

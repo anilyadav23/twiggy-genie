@@ -8,6 +8,7 @@ Twiggy is a simulated ordering service for six cities. One Node.js process serve
 flowchart LR
     Web[React chat and cart] -->|HTTPS and SSE| Genie[Genie routes]
     Web -->|Account and preferences| API[Express REST API]
+    Guest[Invitation page] -->|View or add with invite| API
     Genie -->|Optional plan_meal| Model[Gemini]
     Genie -->|Loopback HTTP with user bearer| MCP[POST /mcp]
     External[External MCP client] -->|Streamable HTTPS with bearer| MCP
@@ -31,6 +32,21 @@ flowchart LR
 [The agent](src/genie/agent.ts) asks one question when the request or target item is ambiguous. A browse request returns choices. An explicit order can add an eligible dish and prepare a quote. A request for a named restaurant requires an exact match before a menu lookup. Quantity edits require an unambiguous cart item. Replacements use an atomic swap. Each edit invalidates the previous approval.
 
 The agent recognizes consent separately from meal planning. Restaurant descriptions are excluded from catalogue results, and the planner cannot invoke placement or cancellation. A model response cannot supply an approval nonce.
+
+## Voice and Hinglish
+
+The browser requests dictation on a user gesture with `en-IN` or `hi-IN`. The user can edit the transcript before sending the same text turn used by the keyboard. Twiggy receives text only. Browser speech services may process audio remotely. [Spoken replies](web/voice.ts) select dish names, prices, quantities, ETA and reply text, omitting the address and replacing stale previews with a reminder to review the cart.
+
+[Language rules](src/genie/hinglish.ts) map common Hindi words, Devanagari digits, exclusions and multi-turn edits to the existing planner. Consent follows a separate list of complete phrases. A question such as “haan?” cannot approve a preview. An affirmative still needs the matching one-use nonce, a current quote and any second approval required by the total.
+
+## Group orders
+
+The host owns a single cart and all checkout authority. [Group routes](src/commerce/group.ts) use the same commerce functions as MCP. No guest receives a host bearer token.
+
+- Authenticated `POST /api/group/start` accepts the current cart version and requires a valid, nonempty cart. It returns a random 32-byte invitation once. The cart stores its unique SHA-256 digest and an expiry capped by one hour and the issuing session's expiry. Starting again rotates it. `POST /api/group/end` revokes it.
+- The [invitation page](web/group.tsx) reads `#join=…` from the URL fragment and sends the invite in the JSON body of rate-limited `POST /api/group/view` and `POST /api/group/add` calls. The response exposes the restaurant, eligible menu, cart lines, total, version and expiry. Treat the link as private. Anyone who receives it can contribute until it closes.
+- Each operation rechecks the digest and expiry under the host account lock. Additions require a matching version and one permitted dish from the current restaurant. The host's profile and cart limits apply, plus any supplied guest preferences and the guest's saved diet and allergens when authenticated. Guest preferences do not change other people's choices.
+- A guest edit increments the version and invalidates checkout. The host UI polls every four seconds while sharing and hides obsolete approvals. The server rejects stale versions even before the next poll. Emptying the cart and checking out revoke access inside the cart transaction. [Integration tests](test/group.test.ts) cover racing edits, revoked links, stale previews and dietary constraints.
 
 ## Data integrity and checkout
 
