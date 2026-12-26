@@ -311,6 +311,22 @@ All **nine** checks passed, separately from the original 40. The runner ordered 
 
 Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in the ignored `.env`. Running `npm run eval -- --gemini` sends the benchmark requests to the configured model and can incur charges. Set `EVAL_INPUT_USD_PER_MILLION` and `EVAL_OUTPUT_USD_PER_MILLION` to the applicable per-million token prices to estimate cost. The runner uses the [Interactions API usage counters](https://aistudio.google.com/api-reference/interactions-api), adding tool-use tokens to input and thought tokens to output. Missing usage, cached tokens or missing prices produce a null cost for affected runs. The report records model, rates, tokens, model calls and fallback cases. The estimate excludes hosting and database costs.
 
-## Remaining work
+## Deploy and verify
 
-Verify the live Gemini integration with a configured key, deploy the app and document deployment in `ARCHITECTURE.md`.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the request paths, trust boundaries, checkout sequence, simulator and recovery procedures.
+
+The [Render Blueprint](render.yaml) defines a free Node service and a private PostgreSQL 17 database in Singapore. Use the repository's `main` branch for a new Blueprint. Review the plan before applying it. For an existing deployment, update the existing service instead of creating duplicates. Service auto-deploy is off. The app binds to `0.0.0.0` on Render's assigned port and serves Genie, the commerce API and MCP together.
+
+Build with `npm ci --include=dev && npm run build && npm run db:cache`. Start with `npm run start:hosted`. The start command runs committed migrations and seeds a new database. Keep the database connection string in the server environment. The [free-tier limits](https://render.com/docs/free) include sleep after 15 idle minutes and database expiry after 30 days. Wake the service with `GET /health` before a timed evaluation.
+
+Use the web service's HTTPS origin as the base URL. Create a bearer token with `POST /api/eval/token` following [the example](#try-an-evaluation-profile), then connect a Streamable HTTP client to `/mcp` with `Authorization: Bearer <token>`. For browser clients, list exact trusted origins in `MCP_ALLOWED_ORIGINS`. Its Render default is the service URL. Leave `ENABLE_EVAL_TOKENS=true` during assessment.
+
+```sh
+npm run smoke -- https://YOUR-SERVICE.onrender.com
+```
+
+The smoke check creates a fresh demo account, verifies all eight tool schemas, checks authentication and origin rejection, searches the catalogue, checks allergy and diet rejection, and verifies a cart preview across Genie and MCP. It clears the test cart and revokes the session without placing an order.
+
+### Enable the hosted model
+
+The deployment defaults to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://YOUR-SERVICE.onrender.com --gemini` to require a validated Gemini plan. A missing key or fallback fails this check. This sends one test request to Gemini and can incur a charge.

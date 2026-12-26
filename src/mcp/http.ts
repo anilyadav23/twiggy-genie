@@ -23,6 +23,7 @@ export function mcpEndpoint(db: PrismaClient) {
   const allowedOrigins = new Set(
     (
       process.env.MCP_ALLOWED_ORIGINS ??
+      process.env.RENDER_EXTERNAL_URL ??
       "http://127.0.0.1:3000,http://localhost:3000"
     )
       .split(",")

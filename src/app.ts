@@ -25,6 +25,8 @@ import {
 export function createApp(db: PrismaClient) {
   const app = express();
   app.disable("x-powered-by");
+  // Render terminates HTTPS. Keep the direct local server independent of forwarded headers.
+  if (process.env.RENDER === "true") app.set("trust proxy", 1);
   app.use(helmet());
   app.use(express.static(resolve("dist/web")));
   app.all("/mcp", ...mcpEndpoint(db));
@@ -146,6 +148,17 @@ export function createApp(db: PrismaClient) {
     res.sendStatus(204);
   });
   privateApi.use(commerceRoutes(db));
+  if (process.env.NODE_ENV === "production")
+    privateApi.post(
+      "/genie/chat",
+      rateLimit({
+        windowMs: 60_000,
+        limit: 60,
+        standardHeaders: "draft-8",
+        legacyHeaders: false,
+        message: { error: "Too many messages. Try again in a minute." },
+      }),
+    );
   privateApi.use("/genie", genieRoutes(db));
   app.use("/api", privateApi);
   app.use((_req, res) => {

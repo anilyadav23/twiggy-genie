@@ -1,0 +1,80 @@
+# Twiggy Genie architecture
+
+Twiggy is a simulated ordering service for six cities. One Node.js process serves the React build, Express API, Genie agent and Streamable HTTP MCP endpoint. PostgreSQL 17 stores the catalogue, identities, carts, quotes and orders. Keeping one commerce implementation means a request through Genie and one through an external client reach the same validation and transaction code.
+
+## Request paths
+
+```mermaid
+flowchart LR
+    Web[React chat and cart] -->|HTTPS and SSE| Genie[Genie routes]
+    Web -->|Account and preferences| API[Express REST API]
+    Genie -->|Optional plan_meal| Model[Gemini]
+    Genie -->|Loopback HTTP with user bearer| MCP[POST /mcp]
+    External[External MCP client] -->|Streamable HTTPS with bearer| MCP
+    MCP --> Commerce[Commerce services]
+    API --> Commerce
+    Commerce --> DB[(PostgreSQL)]
+    API -->|Accounts and sessions| DB
+    Genie -->|Recent orders for signed-in user| DB
+    Sim[Order simulator] --> DB
+```
+
+- [Express](src/app.ts) serves `dist/web` and handles authentication. Browser tokens live in session storage. Passwords use salted scrypt. The database stores SHA-256 digests of high-entropy bearer tokens. Sessions expire after 24 hours for regular users and two hours for evaluation users. Logout deletes the session.
+- [MCP transport](src/mcp/http.ts) authenticates every POST and checks any supplied browser Origin against an exact allowlist. Native clients may omit Origin. The stateless transport answers with JSON. Each [tool](src/mcp/tools.ts) receives the authenticated user ID from the server. Strict schemas exclude caller-supplied identities. Clients may discover all eight tools via `tools/list`.
+- [Genie's SDK bridge](src/genie/bridge.ts) connects directly to the same server on loopback, using the listening socket's port. It never forwards credentials to a destination inferred from a request header. It validates structured tool outputs before emitting summaries or cart events. The orders panel lists up to ten of the current user's orders. Opening one invokes `track_order`.
+- Chat and tracking use authenticated fetch streams with SSE framing. The server emits tool starts, completions, results and incremental reply text. It polls the tracking tool every two seconds until completion, cancellation or disconnect. The web app refreshes the cart when focused and periodically while visible.
+
+## How Genie chooses an action
+
+[The planner](src/genie/planner.ts) extracts quantities, dish terms, restaurant names, exclusions, budget and ETA. Without a key it uses local rules. With a key, Gemini receives the request and current dish names and can propose one typed meal plan. Unsupported or timed-out answers fall back to the local parser. The API key stays on the server. The user message itself can contain personal information, so users should use the profile form for addresses.
+
+[The agent](src/genie/agent.ts) asks one question when the request or target item is ambiguous. A browse request returns choices. An explicit order can add an eligible dish and prepare a quote. A request for a named restaurant requires an exact match before a menu lookup. Quantity edits require an unambiguous cart item. Replacements use an atomic swap. Each edit invalidates the previous approval.
+
+The agent recognizes consent separately from meal planning. Restaurant descriptions are excluded from catalogue results, and the planner cannot invoke placement or cancellation. A model response cannot supply an approval nonce.
+
+## Data integrity and checkout
+
+A user owns sessions, one cart and many orders. The cart holds items from one restaurant. The profile sets a minimum level of dietary restriction and a maximum spend. [Commerce rules](src/commerce/rules.ts) union allergen exclusions, use the stricter diet and lower caps, and check each dish. ETA is the longest preparation time plus rounded-up travel minutes at 20 km/h using great-circle distance to the supplied coordinates or a fixed city centroid.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant G as Genie
+    participant M as MCP and commerce
+    participant P as PostgreSQL
+    G->>M: preview_order
+    M->>P: Validate cart and save five-minute quote
+    M-->>G: Quote with confirmation ID
+    G-->>U: Items, amount, address, ETA and one-use nonce
+    U->>G: Yes with current nonce
+    G->>M: place_order with confirmed and confirmation ID
+    opt Total above ₹2,000
+        M-->>G: Challenge, no order yet
+        G-->>U: Show total again with new nonce
+        U->>G: Second yes
+        G->>M: place_order with original ID and challenge
+    end
+    M->>P: Revalidate, consume quote, save order and clear cart atomically
+    M-->>G: Receipt
+    G-->>U: Order and live status
+```
+
+The [checkout transaction](src/commerce/checkout.ts) locks the account and stabilizes the catalogue rows. It binds a random confirmation ID to the owner, cart and profile versions, expiry, total and a digest of the quote. It rechecks availability, allergies, diet, ETA and budget at placement. A conditional update claims an unused, unexpired quote. A unique order reference and transactional cart clearing protect concurrent retries. If a response is lost, inspect the order history before retrying.
+
+A database quote proves what the service validated. An external client must still collect human consent. Genie keeps the confirmation ID and challenge server-side, requires an affirmative turn and consumes the previous pending opportunity on every new turn. The [test suite](test/genie.test.ts) exercises stale and cross-session approvals and the second challenge.
+
+## Runtime and operations
+
+The [Render Blueprint](render.yaml) runs one public web service and a separate PostgreSQL database in Singapore, with public database access disabled. Render terminates TLS and routes to the assigned port. The app trusts one proxy hop on Render. It defaults the MCP browser allowlist to the Render URL unless `MCP_ALLOWED_ORIGINS` overrides it. The health route checks database connectivity. A [smoke test](scripts/smoke.mjs) separately exercises the seeded menu, authenticated protocol, SSE and a preview without placing an order.
+
+The build installs the locked dependencies, generates Prisma, builds the API and UI, and caches the checksum-verified dataset. Startup applies committed migrations and seeds only an empty catalogue. A partial catalogue stops startup for inspection. A complete catalogue remains untouched across restarts. Use explicit `npm run db:seed` for an intentional catalogue refresh. Never reset a deployed database to fix a failed migration.
+
+The [simulator](src/commerce/orders.ts) advances orders through PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY and DELIVERED. Each ETA minute takes two seconds. Persistent timestamps allow catch-up after sleep. Only PLACED and ACCEPTED orders can be cancelled. Updates check the previous status to protect concurrent cancellation.
+
+### Limits and recovery
+
+- Conversation state and rate counters are process-local. Pending suggestions expire after 30 idle minutes or session expiry. On restart, users can recover the cart and request a fresh quote. Before adding replicas, move conversation locks, pending approvals and counters to shared storage.
+- The public test token route is deliberately enabled for the challenge. It creates separate simulated accounts. Rate limits reduce abuse but do not bound total model spend. Apply provider quotas before enabling Gemini. Disable evaluation tokens outside the assessment and schedule data retention before accepting real customer information.
+- This configuration is for a demo. [Render's free tier](https://render.com/docs/free) sleeps after inactivity and free databases expire after 30 days. Plan backups and a persistent database before relying on it. There are no payments or real deliveries.
+- After a deployment, run the smoke test and inspect the deployment and application logs on failure. Keep secrets and bearer tokens out of logs. Roll back to a schema-compatible application version or fix forward with a reviewed migration. Database changes survive application rollbacks.
+- [Benchmark results](eval/results.md) cover all 40 supplied profiles plus nine safety checks. The README documents grading, limitations, measured latency and the optional paid model path.
