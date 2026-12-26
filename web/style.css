@@ -274,8 +274,10 @@ em {
   padding: 10px 14px;
   border-radius: 12px;
 }
-.mealContext a {
+.mealContext a:first-of-type {
   margin-left: auto;
+}
+.mealContext a {
   font-size: 11px;
   text-decoration: underline;
   text-underline-offset: 3px;

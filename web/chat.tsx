@@ -185,13 +185,25 @@ export function Message({
                 <span>
                   {Math.round(e.context.weather.temperature)}°C
                   {e.context.weather.rainy ? " · Rain" : ""}
+                  {e.context.weather.source === "MET Norway" && " · Forecast"}
                 </span>
                 <a
-                  href="https://open-meteo.com/"
+                  href={
+                    e.context.weather.source === "MET Norway"
+                      ? "https://api.met.no/weatherapi/locationforecast/2.0/documentation"
+                      : "https://open-meteo.com/"
+                  }
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Open-Meteo
+                  {e.context.weather.source}
+                </a>
+                <a
+                  href="https://creativecommons.org/licenses/by/4.0/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  CC BY 4.0
                 </a>
               </>
             ) : (

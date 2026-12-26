@@ -1,7 +1,7 @@
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { mealAt, type Meal } from "./meal.js";
-import type { Offer } from "./protocol.js";
-import { cityWeather, type Weather } from "./weather.js";
+import type { Offer, Weather } from "./protocol.js";
+import { cityWeather } from "./weather.js";
 
 export type RequestKind = "usual" | "last" | "suggest";
 export function requestKind(message: string): RequestKind | undefined {

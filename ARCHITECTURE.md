@@ -17,7 +17,7 @@ flowchart LR
     Commerce --> DB[(PostgreSQL)]
     API -->|Accounts and sessions| DB
     Genie -->|Recent orders for signed-in user| DB
-    Genie -->|City centroid only| Weather[Open-Meteo]
+    Genie -->|City centroid only| Weather[Open-Meteo or MET Norway]
     Sim[Order simulator] --> DB
 ```
 
@@ -42,7 +42,7 @@ Genie uses `view_cart` and either `get_menu` for a single restaurant or `search_
 
 For personal picks, an exact dish earns three points per past delivery up to six, and a cuisine earns half a point per delivery up to two. A mealtime pairing earns four and a weather pairing earns three. The time in India selects breakfast from 05:00, lunch from 11:00, evening snacks from 16:00, dinner from 19:00 and late-night food from 23:00. Explicit meal requests take precedence. Rain favours warm dishes, temperatures of at least 30°C favour lighter choices, and temperatures of 20°C or less favour warm meals. Rating, ETA, price and ID settle ties. Size variants are grouped for variety.
 
-[Weather lookups](src/genie/weather.ts) use the [Open-Meteo forecast API](https://open-meteo.com/en/docs) with fixed city coordinates, temperature and precipitation. The server shares requests per city and caches success for 15 minutes and failure for two minutes. A 2.5-second timeout, response validation and a 45-minute freshness limit keep missing data from blocking recommendations. Tests and evaluations disable external weather. [Ranking tests](test/suggestions.test.ts) use controlled data, while the deployment smoke test checks the live path or its fallback.
+[Weather lookups](src/genie/weather.ts) request temperature and precipitation from [Open-Meteo](https://open-meteo.com/en/docs) at fixed city coordinates. When that request fails or the reading differs from server time by over 45 minutes, Genie checks the current forecast hour from [MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation). The server respects forecast expiry and revalidates with the last modification time. Both providers have a 2.5-second timeout each. Concurrent requests share a lookup by city, successful results last up to 15 minutes and failures retry after two minutes. If neither provider returns valid data, the ranking omits the weather signal. Tests and evaluations disable external weather. [Ranking tests](test/suggestions.test.ts) use controlled data, while the deployment smoke test reports the provider or fallback.
 
 ## Voice and Hinglish
 

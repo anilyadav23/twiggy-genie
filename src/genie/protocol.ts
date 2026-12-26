@@ -4,10 +4,15 @@ export type Cart = z.infer<typeof schema.cartOutput>;
 export type Dish = Cart["items"][number]["dish"];
 export type Order = z.infer<typeof schema.receipt>;
 export type Offer = { dish: Dish; restaurant: string; reason?: string };
+export type Weather = {
+  source: "Open-Meteo" | "MET Norway";
+  temperature: number;
+  rainy: boolean;
+};
 export type SuggestionContext = {
   city: string;
   meal: string;
-  weather: { temperature: number; rainy: boolean } | null;
+  weather: Weather | null;
 };
 export type Approval = {
   version: number;

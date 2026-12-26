@@ -57,13 +57,19 @@ test("a hot day, rain and cold move different dishes up, with readable reasons a
     rankOffers(dishes, { ...empty, weather }, "suggest", "lunch")[0]!;
   assert.equal(top(null).dish.name, "Jeera Rice");
   assert.equal(
-    top({ temperature: 36, rainy: false }).dish.name,
+    top({ source: "Open-Meteo", temperature: 36, rainy: false }).dish.name,
     "Quinoa Salad",
   );
-  assert.equal(top({ temperature: 16, rainy: false }).dish.name, "Dal Makhani");
+  assert.equal(
+    top({ source: "MET Norway", temperature: 16, rainy: false }).dish.name,
+    "Dal Makhani",
+  );
   const rainy = rankOffers(
     dishes.slice(3),
-    { ...empty, weather: { temperature: 24, rainy: true } },
+    {
+      ...empty,
+      weather: { source: "Open-Meteo", temperature: 24, rainy: true },
+    },
     "suggest",
     "breakfast",
   );
@@ -96,6 +102,8 @@ test("weather fetches only fixed coordinates, coalesces by city and rejects stal
   const read = weatherReader(
     async (input) => {
       const url = new URL(String(input));
+      if (url.hostname === "api.met.no")
+        return new Response(null, { status: 503 });
       assert.deepEqual(
         [...url.searchParams.keys()],
         ["latitude", "longitude", "current", "timeformat"],
@@ -108,7 +116,11 @@ test("weather fetches only fixed coordinates, coalesces by city and rejects stal
     () => now,
   );
   const [first] = await Promise.all([read("Bengaluru"), read("Bengaluru")]);
-  assert.deepEqual(first, { temperature: 25, rainy: true });
+  assert.deepEqual(first, {
+    source: "Open-Meteo",
+    temperature: 25,
+    rainy: true,
+  });
   await read("Bengaluru");
   assert.equal(calls, 1);
   await read("Pune");
@@ -125,4 +137,48 @@ test("weather fetches only fixed coordinates, coalesces by city and rejects stal
     throw new Error("offline");
   });
   assert.equal(await offline("Mumbai"), null);
+});
+test("when current conditions fail, use only the applicable MET forecast hour and respect expiry", async () => {
+  const start = Date.parse("2026-01-01T05:00:00Z");
+  let time = start;
+  const requests: string[] = [];
+  const read = weatherReader(
+    async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "api.open-meteo.com")
+        return new Response(null, { status: 429 });
+      requests.push(url.href);
+      return Response.json(
+        {
+          properties: {
+            timeseries: [0, 1].map((i) => ({
+              time: new Date(start + i * 3600000).toISOString(),
+              data: {
+                instant: { details: { air_temperature: 21 + i } },
+                next_1_hours: { details: { precipitation_amount: i } },
+              },
+            })),
+          },
+        },
+        { headers: { expires: new Date(start + 3 * 3600000).toUTCString() } },
+      );
+    },
+    () => time,
+  );
+  assert.deepEqual(await read("Bengaluru"), {
+    source: "MET Norway",
+    temperature: 21,
+    rainy: false,
+  });
+  time += 3600000;
+  assert.deepEqual(await read("Bengaluru"), {
+    source: "MET Norway",
+    temperature: 22,
+    rainy: true,
+  });
+  time += 3600000;
+  assert.equal(await read("Bengaluru"), null);
+  assert.deepEqual(requests, [
+    "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=12.9680&lon=77.5871",
+  ]);
 });

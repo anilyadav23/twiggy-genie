@@ -226,7 +226,9 @@ try {
   console.log(
     "Verified private empty history and read-only suggestions for",
     meal,
-    weather ? "with city weather" : "with weather fallback",
+    weather
+      ? "with city weather from " + weather.source
+      : "with weather fallback",
   );
 } finally {
   await client.close();
