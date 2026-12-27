@@ -18,6 +18,7 @@
     "dev:web": "vite --config vite.config.ts",
     "build:web": "vite build --config vite.config.ts",
     "build": "prisma generate && tsc -p tsconfig.build.json && npm run build:web",
+    "build:vercel": "npm run build && node scripts/vercel-database.mjs",
     "start": "node dist/server.js",
     "start:hosted": "npm run db:migrate && tsx prisma/seed.ts --if-empty && node dist/server.js",
     "smoke": "node scripts/smoke.mjs",

@@ -5,6 +5,7 @@ src/generated/
 .env.*
 !.env.example
 .local/
+.vercel/
 coverage/
 *.log
 *.tsbuildinfo

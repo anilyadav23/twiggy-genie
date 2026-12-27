@@ -10,7 +10,7 @@ flowchart LR
     Web -->|Account and preferences| API[Express REST API]
     Guest[Invitation page] -->|View or add with invite| API
     Genie -->|Optional plan_meal| Model[Gemini]
-    Genie -->|Loopback HTTP with user bearer| MCP[POST /mcp]
+    Genie -->|Authenticated SDK transport| MCP[MCP server]
     External[External MCP client] -->|Streamable HTTPS with bearer| MCP
     MCP --> Commerce[Commerce services]
     API --> Commerce
@@ -23,7 +23,7 @@ flowchart LR
 
 - [Express](src/app.ts) serves `dist/web` and handles authentication. Browser tokens live in session storage. Passwords use salted scrypt. The database stores SHA-256 digests of high-entropy bearer tokens. Sessions expire after 24 hours for regular users and two hours for evaluation users. Logout deletes the session.
 - [MCP transport](src/mcp/http.ts) authenticates every POST and checks any supplied browser Origin against an exact allowlist. Native clients may omit Origin. The stateless transport answers with JSON. Each [tool](src/mcp/tools.ts) receives the authenticated user ID from the server. Strict schemas exclude caller-supplied identities. Clients may discover all eight tools via `tools/list`.
-- [Genie's SDK bridge](src/genie/bridge.ts) connects directly to the same server on loopback, using the listening socket's port. It never forwards credentials to a destination inferred from a request header. It validates structured tool outputs before emitting summaries or cart events. The orders panel lists up to ten of the current user's orders. Opening one invokes `track_order`.
+- [Genie's SDK bridge](src/genie/bridge.ts) connects on loopback using the listening socket's port on Render and local servers. Vercel functions use the SDK's linked in-memory transports with the same MCP tool definitions and authenticated user ID. External clients use Streamable HTTP at `/mcp` in both deployments. The bridge validates structured tool outputs before emitting summaries or cart events. The orders panel lists up to ten of the current user's orders. Opening one invokes `track_order`.
 - Chat and tracking use authenticated fetch streams with SSE framing. The server emits tool starts, completions, results and incremental reply text. It polls the tracking tool every two seconds until completion, cancellation or disconnect. The web app refreshes the cart when focused and periodically while visible.
 
 ## How Genie chooses an action
@@ -102,6 +102,8 @@ A database quote proves what the service validated. An external client must stil
 
 ## Runtime and operations
 
+Vercel serves Vite’s static output and routes the commerce API, MCP and health check to [one Node function](api/index.mjs) in Singapore. The production build [applies migrations and seeds Neon](scripts/vercel-database.mjs) using a direct connection. A small connection pool per warm instance uses the pooled URL at runtime. Order tracking, cancellation, dashboard reads and recommendations advance the relevant simulated orders from stored timestamps. No background process or scheduled keep-alive is required.
+
 The [Render Blueprint](render.yaml) runs one public web service and a separate PostgreSQL database in Singapore, with public database access disabled. Render terminates TLS and routes to the assigned port. The app trusts one proxy hop on Render. It defaults the MCP browser allowlist to the Render URL unless `MCP_ALLOWED_ORIGINS` overrides it. The health route checks database connectivity. A [smoke test](scripts/smoke.mjs) separately exercises the seeded menu, authenticated protocol, SSE and a preview without placing an order.
 
 The build installs the locked dependencies, generates Prisma, builds the API and UI, and caches the checksum-verified dataset. Startup applies committed migrations and seeds only an empty catalogue. A partial catalogue stops startup for inspection. A complete catalogue remains untouched across restarts. Use explicit `npm run db:seed` for an intentional catalogue refresh. Never reset a deployed database to fix a failed migration.
@@ -110,7 +112,7 @@ The [simulator](src/commerce/orders.ts) advances orders through PLACED, ACCEPTED
 
 ### Limits and recovery
 
-- Conversation state and rate counters are process-local. Pending suggestions expire after 30 idle minutes or session expiry. On restart, users can recover the cart and request a fresh quote. Before adding replicas, move conversation locks, pending approvals and counters to shared storage.
+- [Conversation state](src/genie/session.ts) lives on the PostgreSQL session row. A conditional update leases one turn at a time. The lease expires in five minutes after a crash, and a stale writer cannot overwrite a newer turn. Chat context becomes unusable after 30 idle minutes or session expiry. Reset clears it and logout deletes the session. Quotes have independent expiry and consumption checks. Rate counters remain per instance.
 - The public test token route is deliberately enabled for the challenge. It creates separate simulated accounts. Rate limits reduce abuse but do not bound total model spend. Apply provider quotas before enabling Gemini. Disable evaluation tokens outside the assessment and schedule data retention before accepting real customer information.
 - This configuration is for a demo. [Render's free tier](https://render.com/docs/free) sleeps after inactivity and free databases expire after 30 days. Plan backups and a persistent database before relying on it. There are no payments or real deliveries.
 - After a deployment, run the smoke test and inspect the deployment and application logs on failure. Keep secrets and bearer tokens out of logs. Roll back to a schema-compatible application version or fix forward with a reviewed migration. Database changes survive application rollbacks.

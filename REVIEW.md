@@ -2,7 +2,7 @@
 
 Updated on 27 December 2026 against the supplied checklist. The [live Gemini comparison](eval/comparison.md) and local baseline each completed **34 of 40 requests**. All six unmatched requests led to a clarification without a substitution or order. All nine separate safety checks passed. Hidden scenarios and the evaluator’s points remain unknown.
 
-[Public demo](https://twiggy-genie-jgjs.onrender.com/) · [MCP setup](README.md#mcp-server) · [Case report](eval/results.md) · [Architecture](ARCHITECTURE.md)
+[Public demo](https://twiggy-genie-sigma-neon.vercel.app/) · [MCP setup](README.md#mcp-server) · [Case report](eval/results.md) · [Architecture](ARCHITECTURE.md)
 
 ## Checklist and evidence
 
@@ -16,7 +16,7 @@ The weights below come from the brief. They describe the available points.
 | Agent quality | 20 | [Chat tests](test/genie.test.ts) cover vague requests, choices, quantity changes, swaps, stale previews, negative instructions, blocked searches and two-stage approval. The public demo uses Gemini 3.5 Flash-Lite. The [paired benchmark](eval/comparison.md) reports coverage and fallback separately. |
 | Guardrails | 15 | [Checkout](src/commerce/checkout.ts) revalidates quotes under lock. Every one of the 3,000 dishes is checked against diet and allergen rules in the catalogue suite. Eight injected listings and one expensive order are exercised end to end. Allergen checks depend on the supplied labels. |
 | Evaluations | 10 | [Original cases](eval/results.md) include exact outcomes, tools, latency and cost. The [follow-up tests](eval/recovery.test.ts) exercise changed customer requests independently. No case was removed or rescored. |
-| Engineering | 10 | Type checking, production build, 82 automated tests and the local production smoke test passed. The GitHub repo is public. GitHub reports creation on 21 December 2026. The brief did not include a precise unlock timestamp to compare. |
+| Engineering | 10 | Type checking, production build, 84 automated tests and the local production smoke test passed. The GitHub repo is public. GitHub reports creation on 21 December 2026. The brief did not include a precise unlock timestamp to compare. |
 | Additional features | Up to 30 bonus | [Hinglish](src/genie/hinglish.ts), [voice input tests](test/voice.test.ts), [spoken replies](web/voice.ts), [revocable group links](test/group.test.ts), [order history and weather](test/suggestions.test.ts), visible tool calls and SSE tracking are implemented. The browser recorder and Gemini preserved the quantity, budget and peanut exclusion in a synthetic speech test. Discarding a second clip preserved the draft with no extra upload. Physical microphone accuracy was not measured. |
 
 ## Voice checkout
@@ -72,6 +72,6 @@ The [grader](eval/grade.ts) checks the unmodified v1 catalogue. A user must expl
 
 ## Release and operational limits
 
-Run `npm run verify` after [database setup](README.md#run-twiggy-and-genie). Run `npm run smoke -- https://twiggy-genie-jgjs.onrender.com` against the deployed service. The public smoke test creates a fresh evaluation identity, runs read-only and cart checks, then revokes its token. Checkout tests place simulated orders locally only.
+Run `npm run verify` after [database setup](README.md#run-twiggy-and-genie). Run `npm run smoke -- https://twiggy-genie-sigma-neon.vercel.app` against the deployed service. The public smoke test creates a fresh evaluation identity, runs read-only and cart checks, then revokes its token. Checkout tests place simulated orders locally only.
 
-Before a timed demo, warm the [health endpoint](https://twiggy-genie-jgjs.onrender.com/health). The free database is scheduled to expire on 25 January 2027. Back up or migrate before expiry. A restart clears in-memory conversations. Live model outputs can vary. The sample suite covers 13 distinct requests. Speech on individual devices and the organizer’s hidden tests remain unverified.
+Before a timed demo, warm the [health endpoint](https://twiggy-genie-sigma-neon.vercel.app/health). Vercel and Neon use free tiers with usage limits and possible cold starts. [Instance tests](test/serverless.test.ts) check context across instances, rejection of concurrent turns, lease recovery and idle expiry. Render's separate database is scheduled to expire on 25 January 2027. Live model outputs can vary. The sample suite covers 13 distinct requests. Speech on individual devices and the organizer’s hidden tests remain unverified.

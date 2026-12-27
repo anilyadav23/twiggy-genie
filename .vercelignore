@@ -1,0 +1,12 @@
+.env*
+.local
+.git
+.vercel
+dist
+node_modules
+src/generated
+coverage
+*.log
+*.tsbuildinfo
+test
+eval

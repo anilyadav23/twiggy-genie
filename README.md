@@ -1,13 +1,13 @@
 # Twiggy Genie
 
-[Open Genie](https://twiggy-genie-jgjs.onrender.com/) · [Health check](https://twiggy-genie-jgjs.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Planner comparison](eval/comparison.md) · [Checklist review](REVIEW.md)
+[Open Genie](https://twiggy-genie-sigma-neon.vercel.app/) · [Health check](https://twiggy-genie-sigma-neon.vercel.app/health) · [Architecture](ARCHITECTURE.md) · [Planner comparison](eval/comparison.md) · [Checklist review](REVIEW.md)
 
-**Public MCP endpoint** — `https://twiggy-genie-jgjs.onrender.com/mcp` over Streamable HTTP. The demo uses Gemini 3.5 Flash-Lite for meal planning and simulates orders. Genie may send the current food request, cart dish names and limited search context to Gemini. Keep personal details out of chat. The free database is scheduled to expire on January 25, 2027. If the service is asleep, open the health check and wait for `{"status":"ok"}`.
+**Public MCP endpoint** — `https://twiggy-genie-sigma-neon.vercel.app/mcp` over Streamable HTTP. The demo uses Gemini 3.5 Flash-Lite for meal planning and simulates orders. Genie may send the current food request, cart dish names and limited search context to Gemini. Keep personal details out of chat. The Vercel deployment uses its own Neon database. The original [Render demo](https://twiggy-genie-jgjs.onrender.com) uses a separate database scheduled to expire on January 25, 2027.
 
 Create a fresh demo user from a terminal. Copy only the returned `token` value into the MCP client's bearer token field. Treat it as a password and keep it out of shared logs.
 
 ```sh
-curl -sS -X POST https://twiggy-genie-jgjs.onrender.com/api/eval/token \
+curl -sS -X POST https://twiggy-genie-sigma-neon.vercel.app/api/eval/token \
   -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
@@ -93,7 +93,7 @@ Gemini can propose a typed `plan_meal` call. The server validates its arguments,
 - Authenticated `POST /api/genie/transcribe?lang=en-IN` or `?lang=hi-IN` takes [16 kHz mono PCM WAV](src/genie/wave.ts) as `audio/wav` and returns `{"transcript":"…"}`. The chat client checks `voiceTranscription` in `GET /api/genie/state` before recording.
 - The browser shows the restaurant, quantities, total, address and ETA before asking for approval. A separate “yes” or button click returns a one-use nonce for that preview. Any intervening turn invalidates it. Totals above ₹2,000 need another approval with a new nonce. MCP confirmation and challenge IDs stay on the server.
 - `GET /api/genie/state` reads the cart through MCP and the last ten order summaries from PostgreSQL. The cart also refreshes on focus and every 15 seconds while visible, or every four seconds while sharing. `GET /api/genie/orders/:id/stream` checks `track_order` every two seconds and streams status through delivery or cancellation.
-- Suggestions and pending approvals live in memory per session for up to 30 idle minutes, subject to earlier session and quote expiry. A server restart requires a fresh preview. Run a single server instance until this state moves to shared storage.
+- Suggestions and pending approvals are tied to a PostgreSQL session and expire after 30 idle minutes, subject to earlier session and quote expiry. New chat clears the context. Concurrent turns for the same session are rejected.
 
 ## Authentication and profiles
 
@@ -115,7 +115,7 @@ Use `veg`, `jain`, `eggetarian` or `nonveg` for diet. Budget is a positive integ
 
 ### Try an evaluation profile
 
-For the public demo, replace the local `$base` below with `https://twiggy-genie-jgjs.onrender.com`. The Inspector examples use the same variable.
+For the public demo, replace the local `$base` below with `https://twiggy-genie-sigma-neon.vercel.app`. The Inspector examples use the same variable.
 
 ```powershell
 $base = 'http://127.0.0.1:3000'
@@ -402,6 +402,14 @@ Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in the ignored `.env`. Runnin
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the request paths, trust boundaries, checkout sequence, simulator and recovery procedures.
 
+### Vercel and Neon
+
+The [Vercel configuration](vercel.json) serves the built frontend and routes `/api/*`, `/mcp` and `/health` to the same Singapore function. Link a Vercel Hobby project, connect a free Neon database in Singapore for production, and set `GEMINI_API_KEY` as a sensitive production variable for Gemini planning and voice input. The Neon integration provides `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. Keep production credentials out of preview builds.
+
+Run `npx vercel deploy --prod` from the linked directory. The production build applies migrations and seeds the catalogue. This database is separate from Render, so create an account or request a fresh evaluation token on the same host as the MCP endpoint. Idle functions and databases may need time to wake up, and usage quotas apply.
+
+### Render
+
 The [Render Blueprint](render.yaml) defines a free Node service and a private PostgreSQL 17 database in Singapore. Use the repository's `main` branch for a new Blueprint. Review the plan before applying it. For an existing deployment, update the existing service instead of creating duplicates. Service auto-deploy is off. The app binds to `0.0.0.0` on Render's assigned port and serves Genie, the commerce API and MCP together.
 
 Build with `npm ci --include=dev && npm run build && npm run db:cache`. Start with `npm run start:hosted`. The start command runs committed migrations and seeds a new database. Keep the database connection string in the server environment. The [free-tier limits](https://render.com/docs/free) include sleep after 15 idle minutes and database expiry after 30 days. Wake the service with `GET /health` before a timed evaluation.
@@ -409,11 +417,11 @@ Build with `npm ci --include=dev && npm run build && npm run db:cache`. Start wi
 Use the web service's HTTPS origin as the base URL. Create a bearer token with `POST /api/eval/token` following [the example](#try-an-evaluation-profile), then connect a Streamable HTTP client to `/mcp` with `Authorization: Bearer <token>`. For browser clients, list exact trusted origins in `MCP_ALLOWED_ORIGINS`. Its Render default is the service URL. Leave `ENABLE_EVAL_TOKENS=true` during assessment.
 
 ```sh
-npm run smoke -- https://twiggy-genie-jgjs.onrender.com
+npm run smoke -- https://twiggy-genie-sigma-neon.vercel.app
 ```
 
 The smoke check creates a fresh demo account, verifies all eight tool schemas, checks authentication and origin rejection, searches the catalogue, checks allergy and diet rejection, and verifies a cart preview across Genie and MCP. It also tests Hinglish, anonymous group access and revocation, empty history and personal recommendations. It reports whether weather was available, clears the test cart and revokes the session without placing an order.
 
 ### Enable the hosted model
 
-New deployments default to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://twiggy-genie-jgjs.onrender.com --gemini` to require validated Gemini plans on the public demo. A missing key or fallback fails this check. This sends two test requests to Gemini and can incur a charge.
+New deployments default to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://twiggy-genie-sigma-neon.vercel.app --gemini` to require validated Gemini plans on the public demo. A missing key or fallback fails this check. This sends two test requests to Gemini and can incur a charge.

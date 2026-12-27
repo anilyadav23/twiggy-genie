@@ -26,10 +26,10 @@ import {
 export function createApp(db: PrismaClient) {
   const app = express();
   app.disable("x-powered-by");
-  // Render terminates HTTPS. Keep the direct local server independent of forwarded headers.
-  if (process.env.RENDER === "true") app.set("trust proxy", 1);
+  if (process.env.RENDER === "true" || process.env.VERCEL === "1")
+    app.set("trust proxy", 1);
   app.use(helmet());
-  app.use(express.static(resolve("dist/web")));
+  if (process.env.VERCEL !== "1") app.use(express.static(resolve("dist/web")));
   app.all("/mcp", ...mcpEndpoint(db));
   app.use(express.json({ limit: "16kb" }));
   app.use("/api", (_req, res, next) => {

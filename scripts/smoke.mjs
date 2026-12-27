@@ -119,6 +119,19 @@ try {
     restaurantId: restaurants[0].id,
   });
   assert.equal(dishes[0].id, "D2114");
+  // Verify the public routing layer also preserves exact REST query keys.
+  const query = "?" + new URLSearchParams(filters);
+  const catalogue = await (
+    await request("/api/restaurants" + query, { headers: auth })
+  ).json();
+  assert.equal(catalogue.restaurants[0].id, restaurants[0].id);
+  const menu = await (
+    await request("/api/restaurants/" + restaurants[0].id + "/menu" + query, {
+      headers: auth,
+    })
+  ).json();
+  assert.equal(menu.dishes[0].id, dishes[0].id);
+  console.log("Verified restaurant and menu filters over HTTP and MCP.");
   await call("add_to_cart", { dishId: "D0010" }, /ALLERGEN_CONFLICT/);
   await call("add_to_cart", { dishId: "D0002" }, /DIET_CONFLICT/);
   assert.equal((await call("view_cart")).total, 0);

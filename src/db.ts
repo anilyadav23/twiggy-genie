@@ -9,6 +9,12 @@ export function createDb() {
       "Missing DATABASE_URL. Run npm run db:start or configure .env.",
     );
   return new PrismaClient({
-    adapter: new PrismaPg({ connectionString, connectionTimeoutMillis: 5000 }),
+    adapter: new PrismaPg({
+      connectionString,
+      connectionTimeoutMillis: 10000,
+      ...(process.env.VERCEL === "1"
+        ? { max: 3, idleTimeoutMillis: 5000 }
+        : {}),
+    }),
   });
 }

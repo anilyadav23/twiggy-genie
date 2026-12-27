@@ -24,6 +24,9 @@ export function mcpEndpoint(db: PrismaClient) {
     (
       process.env.MCP_ALLOWED_ORIGINS ??
       process.env.RENDER_EXTERNAL_URL ??
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? "https://" + process.env.VERCEL_PROJECT_PRODUCTION_URL
+        : undefined) ??
       "http://127.0.0.1:3000,http://localhost:3000"
     )
       .split(",")

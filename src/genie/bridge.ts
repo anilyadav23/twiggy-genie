@@ -1,4 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Request } from "express";
@@ -35,20 +37,29 @@ export async function withTools<T>(
   req: Request,
   emit: Emit,
   run: (call: Call) => Promise<T>,
+  localServer?: McpServer,
 ) {
-  // Never derive the credential destination from a Host or forwarded header.
-  const url = new URL("http://127.0.0.1:" + req.socket.localPort + "/mcp");
   const client = new Client({ name: "twiggy-genie-web", version: "0.1.0" });
   let index = 0;
   try {
-    await client.connect(
-      new StreamableHTTPClientTransport(url, {
-        requestInit: {
-          headers: { Authorization: req.get("Authorization")! },
-          redirect: "error",
-        },
-      }),
-    );
+    if (localServer) {
+      // A Vercel function has no stable loopback listener. Use an SDK
+      // transport pair bound to the same authenticated MCP server.
+      const [browser, server] = InMemoryTransport.createLinkedPair();
+      await localServer.connect(server);
+      await client.connect(browser);
+    } else {
+      // Never derive the credential destination from a Host or forwarded header.
+      const url = new URL("http://127.0.0.1:" + req.socket.localPort + "/mcp");
+      await client.connect(
+        new StreamableHTTPClientTransport(url, {
+          requestInit: {
+            headers: { Authorization: req.get("Authorization")! },
+            redirect: "error",
+          },
+        }),
+      );
+    }
     const call: Call = async <K extends Name>(
       name: K,
       args: Record<string, unknown> = {},
@@ -83,5 +94,6 @@ export async function withTools<T>(
     return await run(call);
   } finally {
     await client.close();
+    await localServer?.close();
   }
 }

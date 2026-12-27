@@ -75,6 +75,10 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
   expiresAt DateTime
+  genieState Json?
+  genieUntil DateTime?
+  genieTurn String? @db.Uuid
+  genieBusyUntil DateTime?
 
   @@index([userId])
   @@index([expiresAt])

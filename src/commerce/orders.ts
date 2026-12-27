@@ -72,9 +72,10 @@ export function orderResponse(order: Receipt, now: Date) {
   };
 }
 
-export async function advanceOrders(db: PrismaClient) {
+export async function advanceOrders(db: PrismaClient, userId?: string) {
   const active = await db.order.findMany({
     where: {
+      userId,
       status: { in: ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"] },
     },
     select: { id: true, createdAt: true, etaMinutes: true, status: true },

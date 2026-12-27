@@ -2,7 +2,10 @@ import { Router, type Response } from "express";
 import { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PrismaClient } from "../generated/prisma/client.js";
-import { type Conversation, respond, explain } from "./agent.js";
+import { respond, explain } from "./agent.js";
+import { beginTurn, resetConversation } from "./session.js";
+import { createMcpServer } from "../mcp/tools.js";
+import { advanceOrders } from "../commerce/orders.js";
 import { withTools } from "./bridge.js";
 import { readContext } from "./suggestions.js";
 import { turnInput, type Emit } from "./protocol.js";
@@ -24,29 +27,17 @@ function stream(res: Response): Emit {
 export function genieRoutes(db: PrismaClient) {
   const router = Router();
   router.use(transcriptionRoutes());
-  const sessions = new Map<
-    string,
-    { state: Conversation; busy: boolean; until: number }
-  >();
-  function context(res: Response) {
-    const { tokenHash, expiresAt } = res.locals.session;
-    for (const [id, s] of sessions)
-      if (!s.busy && s.until <= Date.now()) sessions.delete(id);
-    const session = sessions.get(tokenHash) ?? {
-      state: {} as Conversation,
-      busy: false,
-      until: 0,
-    };
-    session.until = Math.min(expiresAt.getTime(), Date.now() + 30 * 60_000);
-    sessions.set(tokenHash, session);
-    return session;
-  }
+  const serverless = process.env.VERCEL === "1";
+  const localServer = (res: Response) =>
+    serverless ? createMcpServer(db, res.locals.session.userId) : undefined;
   router.get("/state", async (req, res) => {
     const { userId } = res.locals.session;
+    if (serverless) await advanceOrders(db, userId);
     const cart = await withTools(
       req,
       () => {},
       (call) => call("view_cart"),
+      localServer(res),
     );
     const orders = await db.order.findMany({
       where: { userId },
@@ -75,25 +66,23 @@ export function genieRoutes(db: PrismaClient) {
       voiceTranscription: !!process.env.GEMINI_API_KEY,
     });
   });
-  router.post("/reset", (_req, res) => {
+  router.post("/reset", async (_req, res) => {
     const { tokenHash } = res.locals.session;
-    if (sessions.get(tokenHash)?.busy) {
+    if (!(await resetConversation(db, tokenHash))) {
       res.status(409).json({ error: "Finish the current message first." });
       return;
     }
-    sessions.delete(tokenHash);
     res.sendStatus(204);
   });
   router.post("/chat", async (req, res) => {
     const input = turnInput.parse(req.body);
-    const session = context(res);
-    if (session.busy) {
+    const session = await beginTurn(db, res.locals.session.tokenHash);
+    if (!session) {
       res
         .status(409)
         .json({ error: "One message is already being processed." });
       return;
     }
-    session.busy = true;
     const emit = stream(res);
     try {
       if (
@@ -111,10 +100,15 @@ export function genieRoutes(db: PrismaClient) {
           })
         )?.id;
       }
-      const answer = await withTools(req, emit, (call) =>
-        respond(input, session.state, call, emit, (kind) =>
-          readContext(db, res.locals.session.userId, kind),
-        ),
+      const answer = await withTools(
+        req,
+        emit,
+        (call) =>
+          respond(input, session.state, call, emit, async (kind) => {
+            if (serverless) await advanceOrders(db, res.locals.session.userId);
+            return readContext(db, res.locals.session.userId, kind);
+          }),
+        localServer(res),
       );
       // Flush phrases as soon as they are ready, without a delay per word.
       for (const text of answer.match(/(?:\S+\s*){1,4}/g) ?? []) {
@@ -124,7 +118,15 @@ export function genieRoutes(db: PrismaClient) {
     } catch (error) {
       emit({ type: "error", message: explain(error, session.state.hinglish) });
     } finally {
-      session.busy = false;
+      try {
+        await session.finish();
+      } catch {
+        emit({
+          type: "error",
+          message:
+            "Chat could not be saved. Check your cart before trying again.",
+        });
+      }
       emit({ type: "done" });
       res.end();
     }
@@ -146,6 +148,7 @@ export function genieRoutes(db: PrismaClient) {
             await delay(2000, undefined, { signal: controller.signal });
           }
         },
+        localServer(res),
       );
     } catch (error) {
       if (!res.destroyed) emit({ type: "error", message: explain(error) });
