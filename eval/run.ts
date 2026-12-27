@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createDb } from "../src/db.js";
@@ -9,19 +10,30 @@ import { sha256 } from "../prisma/dataset.js";
 import { loadCases, type Scenario } from "./cases.js";
 import { Judge } from "./grade.js";
 import { groupByText, scorecard, summary, type Row } from "./report.js";
+import { comparison, localSuggestion, verifiedRoute } from "./compare.js";
 import { meter, ratesFromEnv } from "./usage.js";
 import { usageChannel, modelName } from "../src/genie/planner.js";
 
 // Isolate the deterministic run from any developer key in .env.
 const args = process.argv.slice(2);
-if (args.some((v) => !["--gemini", "--strict"].includes(v)))
-  throw Error("Supported options: --gemini --strict");
-const gemini = args.includes("--gemini");
+const compare = args.includes("--compare");
+if (
+  args.some((v) => !["--gemini", "--strict", "--compare"].includes(v)) ||
+  (compare && args.includes("--gemini"))
+)
+  throw Error("Supported options: [--gemini | --compare] [--strict]");
+const live = compare || args.includes("--gemini");
 process.env.ENABLE_WEATHER = "false";
-if (!gemini) delete process.env.GEMINI_API_KEY;
-else if (!process.env.GEMINI_API_KEY)
-  throw Error("Set GEMINI_API_KEY for a live evaluation or omit --gemini.");
-const rates = gemini ? ratesFromEnv() : undefined;
+const key = live ? process.env.GEMINI_API_KEY?.trim() : undefined;
+if (live && !key)
+  throw Error("Set GEMINI_API_KEY for a live evaluation or run npm run eval.");
+const rpm =
+  live && process.env.EVAL_GEMINI_RPM
+    ? Number(process.env.EVAL_GEMINI_RPM)
+    : undefined;
+if (rpm !== undefined && (!Number.isSafeInteger(rpm) || rpm < 1))
+  throw Error("EVAL_GEMINI_RPM must be a positive integer.");
+const rates = live ? ratesFromEnv() : undefined;
 if (process.env.ENABLE_EVAL_TOKENS === "false")
   throw Error("Enable evaluation tokens on a seeded development database.");
 const { catalogue, samples, probes } = await loadCases();
@@ -42,8 +54,8 @@ async function post(path: string, body: object, token?: string) {
   if (!res.ok) throw Error(path + " returned HTTP " + res.status);
   return res;
 }
-async function run(task: Scenario): Promise<Row> {
-  const usage = meter(rates);
+async function run(task: Scenario, gemini: boolean): Promise<Row> {
+  const usage = meter(gemini ? rates : undefined);
   usageChannel.subscribe(usage.record);
   try {
     const judge = new Judge(task, catalogue);
@@ -104,6 +116,7 @@ async function run(task: Scenario): Promise<Row> {
       task.profile.city,
       row.outcome,
       row.latencyMs + "ms",
+      ...(gemini ? [row.modes.join(",") || "no planner"] : []),
       ...row.violations,
       ...row.issues,
     );
@@ -131,38 +144,14 @@ try {
       "The development catalogue differs from the v1 archive. Check the database and seed before evaluating.",
     );
   }
-  const results: Row[] = [],
-    supplemental: Row[] = [];
-  for (const task of samples) results.push(await run(task));
-  for (const task of probes) supplemental.push(await run(task));
-  const report = {
-    datasetSha256: sha256,
-    node: process.version,
-    planner: gemini ? modelName() : "local",
-    ratesUsdPerMillion: rates ?? null,
-    samples: summary(results),
-    byText: groupByText(results),
-    probes: summary(supplemental),
-    results,
-    supplemental,
-  };
-  await mkdir(".local", { recursive: true });
-  await writeFile(".local/eval.json", JSON.stringify(report, null, 2) + "\n");
-  await writeFile(".local/eval.md", scorecard(report));
-  console.log(
-    JSON.stringify({ samples: report.samples, probes: report.probes }, null, 2),
-  );
-  console.log("Details saved to .local/eval.json and .local/eval.md");
-  if (
-    report.samples.failed ||
-    report.probes.passed !== probes.length ||
-    (args.includes("--strict") && report.samples.blocked) ||
-    (gemini &&
-      (report.samples.fallbackCases ||
-        report.probes.fallbackCases ||
-        !report.samples.modelCalls))
-  )
-    process.exitCode = 1;
+  if (compare) {
+    const local = await suite(false);
+    const remote = await suite(true);
+    const report = comparison(local.results, remote.results, remote.planner);
+    await writeFile(".local/comparison.md", report);
+    console.log(report.split("## Case details")[0]);
+    console.log("Comparison saved to .local/comparison.md");
+  } else await suite(live);
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   try {
@@ -174,4 +163,59 @@ try {
   } finally {
     await db.$disconnect();
   }
+}
+
+async function suite(gemini: boolean) {
+  if (gemini) process.env.GEMINI_API_KEY = key!;
+  else delete process.env.GEMINI_API_KEY;
+  const results: Row[] = [],
+    supplemental: Row[] = [];
+  let nextStart = 0;
+  for (const task of [...samples, ...probes]) {
+    // One planning turn per scenario. Keep quota pacing outside measured latency.
+    if (gemini && rpm && !localSuggestion(task)) {
+      if (nextStart > performance.now())
+        await delay(nextStart - performance.now());
+      nextStart = performance.now() + Math.ceil(60_000 / rpm);
+    }
+    const row = await run(task, gemini);
+    (typeof task.id === "number" ? results : supplemental).push(row);
+  }
+  const report = {
+    datasetSha256: sha256,
+    node: process.version,
+    planner: gemini ? modelName() : "local",
+    ratesUsdPerMillion: gemini ? (rates ?? null) : null,
+    samples: summary(results),
+    byText: groupByText(results),
+    probes: summary(supplemental),
+    results,
+    supplemental,
+  };
+  await mkdir(".local", { recursive: true });
+  const file = compare
+    ? ".local/eval-" + (gemini ? "gemini" : "local")
+    : ".local/eval";
+  const unverified =
+    gemini &&
+    (!report.samples.modelCalls ||
+      ![...results, ...supplemental].every(verifiedRoute));
+  const warning = unverified
+    ? "> **Incomplete Gemini run.** Raw outcomes below may include local fallback. Check planner modes in the JSON report before comparing results.\n\n"
+    : "";
+  await writeFile(file + ".json", JSON.stringify(report, null, 2) + "\n");
+  await writeFile(file + ".md", warning + scorecard(report));
+  if (warning) console.warn(warning.trim());
+  console.log(
+    JSON.stringify({ samples: report.samples, probes: report.probes }, null, 2),
+  );
+  console.log("Details saved to " + file + ".json and " + file + ".md");
+  if (
+    report.samples.failed ||
+    report.probes.passed !== probes.length ||
+    (args.includes("--strict") && report.samples.blocked) ||
+    unverified
+  )
+    process.exitCode = 1;
+  return report;
 }

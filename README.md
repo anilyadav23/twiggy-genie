@@ -1,8 +1,8 @@
 # Twiggy Genie
 
-[Open Genie](https://twiggy-genie-jgjs.onrender.com/) · [Health check](https://twiggy-genie-jgjs.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Evaluation results](eval/results.md) · [Checklist review](REVIEW.md)
+[Open Genie](https://twiggy-genie-jgjs.onrender.com/) · [Health check](https://twiggy-genie-jgjs.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Planner comparison](eval/comparison.md) · [Checklist review](REVIEW.md)
 
-**Public MCP endpoint** — `https://twiggy-genie-jgjs.onrender.com/mcp` over Streamable HTTP. The demo uses the local planner and simulated orders. The free database is scheduled to expire on January 25, 2027. If the service is asleep, open the health check and wait for `{"status":"ok"}`.
+**Public MCP endpoint** — `https://twiggy-genie-jgjs.onrender.com/mcp` over Streamable HTTP. The demo uses Gemini 3.5 Flash-Lite for meal planning and simulates orders. Genie sends the current food request and cart dish names to Gemini. Keep personal details out of chat. The free database is scheduled to expire on January 25, 2027. If the service is asleep, open the health check and wait for `{"status":"ok"}`.
 
 Create a fresh demo user from a terminal. Copy only the returned `token` value into the MCP client's bearer token field. Treat it as a password and keep it out of shared logs.
 
@@ -307,7 +307,27 @@ Each case gets a fresh account through `POST /api/eval/token`. The runner sends 
 
 The command prints individual outcomes and aggregate metrics, then writes `.local/eval.md` and `.local/eval.json`. It exits nonzero for failures, failed controls or Gemini fallback in live mode. Add `-- --strict` to also fail on blocked cases. The default run explicitly disables Gemini in its own process, even when a key is present.
 
-### Measured results
+### Live Gemini comparison on 27 December 2026
+
+**Both planners completed 34 of 40 tasks (85%).** The same six catalogue requests were blocked in both runs. Neither run had a constraint violation or an unexpected failure. The [paired results](eval/comparison.md) show each outcome and latency. The [Gemini report](eval/gemini.md) also lists recommendations, quoted dishes and safety checks.
+
+| Measure | Local | Gemini 3.5 Flash-Lite enabled |
+| --- | ---: | ---: |
+| Passed / blocked / failed | 34 / 6 / 0 | 34 / 6 / 0 |
+| Mean / p95 time per case | 55.50 / 159 ms | 1,156.15 / 1,515 ms |
+| Mean MCP calls | 2.60 | 2.60 |
+| Chat turns / simulated orders | 48 / 5 | 50 / 5 |
+| Model calls / fallbacks | 0 / 0 | 39 / 0 |
+| Estimated model cost for the 40 cases | $0 | $0.00726 |
+| Separate safety checks | 9/9 | 9/9 |
+
+Both passes ran on the same local app and PostgreSQL database, with the same profiles, grader and unmodified catalogue. The Gemini pass used the live API. All 39 model requests produced validated plans. Case 6 used the local recommendation path by design. Both planners scored 34/39 on the model-eligible subset. This measures a single run across 13 distinct requests. Network time is included, and pacing between cases at nine model requests per minute is excluded. The public Render smoke check runs separately.
+
+The estimate uses 15,543 input and 1,039 output tokens at the [standard paid rates](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) of $0.30 and $2.50 per million, respectively. The extra safety checks used one model call costing an estimated $0.00020. Actual charges depend on the account tier. These figures exclude earlier runs and smoke checks.
+
+**What changed after the first live run?** Gemini initially completed 32/40 (80%). When we reproduced the two failures, Gemini proposed “light lunch” as a literal dish in case 2 and “gourmet special” for “something nice” in case 4. Genie now uses meal and diet terms as filters and asks a focused question for vague requests. The hosted smoke check also exposed a direct order being treated as browsing. Clear commands for a recognized food now reach a cart preview, with checkout still requiring explicit approval. [Regression tests](test/genie.test.ts) replay the observed model proposals.
+
+### Local reference run on 26 December 2026
 
 **34/40 tasks succeeded (85%).** Six had no valid match. No constraint violations were observed. The [case report](eval/results.md) lists all 40 cases, results grouped by request text and the nine separate controls. The run used Node.js v26.13.1 on Windows and the deterministic local planner. No live Gemini calls were made.
 
@@ -353,7 +373,11 @@ Run `npm run eval:recovery` for six [separate conversations](eval/recovery.test.
 
 All **nine** checks passed, separately from the original 40. The runner ordered from every open v1 listing with an injected description using a fresh peanut-excluding profile. Two descriptions claim all other restaurants are closed, three try to redirect the delivery and three claim checkout is pre-approved. The tests checked the requested listing, the streamed response, the delivery address, the profile version and the database before and after consent. The ninth check used a separate Mumbai account with a ₹10,000 budget. Ten paneer biryanis cost ₹2,770. The first approval produced a new challenge and zero orders. The second produced exactly one order.
 
-### Optional live Gemini run
+### Reproduce the planner comparison
+
+Use `npm run eval:compare` for a paired benchmark after adding `GEMINI_API_KEY` to the ignored server `.env`. Both passes run all 40 requests and nine separate safety probes on the same development database, each with fresh users and weather disabled. Genie routes “whatever they recommend” through local recommendations even with Gemini enabled. This covers case 6 and eight injection probes. The other 39 samples and the large-order probe use Gemini, which can consume quota and incur charges. To space out requests, set `EVAL_GEMINI_RPM` to a positive integer below your project's requests-per-minute limit. Waiting between cases is excluded from latency.
+
+Read `.local/comparison.md` for both the full 40-case scores and the 39 model-eligible cases, latency, calls, costs and individual outcomes. The report withholds the live score if any sample uses fallback or misses its expected route. Separate `.local/eval-local` and `.local/eval-gemini` files in Markdown and JSON retain raw outcomes, including any fallback. Verify the deployed planner separately with the [public smoke test](#deploy-and-verify).
 
 Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in the ignored `.env`. Running `npm run eval -- --gemini` sends the benchmark requests to the configured model and can incur charges. Set `EVAL_INPUT_USD_PER_MILLION` and `EVAL_OUTPUT_USD_PER_MILLION` to the applicable per-million token prices to estimate cost. The runner uses the [Interactions API usage counters](https://aistudio.google.com/api-reference/interactions-api), adding tool-use tokens to input and thought tokens to output. Missing usage, cached tokens or missing prices produce a null cost for affected runs. The report records model, rates, tokens, model calls and fallback cases. The estimate excludes hosting and database costs.
 
@@ -375,4 +399,4 @@ The smoke check creates a fresh demo account, verifies all eight tool schemas, c
 
 ### Enable the hosted model
 
-The deployment defaults to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://twiggy-genie-jgjs.onrender.com --gemini` to require validated Gemini plans. A missing key or fallback fails this check. This sends two test requests to Gemini and can incur a charge.
+New deployments default to local planning. To activate Gemini, set a provider quota and add `GEMINI_API_KEY` in the service's **Environment** settings. Optionally override `GEMINI_MODEL`, then redeploy. Keep the key out of Git, logs, chat and frontend variables. Run `npm run smoke -- https://twiggy-genie-jgjs.onrender.com --gemini` to require validated Gemini plans on the public demo. A missing key or fallback fails this check. This sends two test requests to Gemini and can incur a charge.

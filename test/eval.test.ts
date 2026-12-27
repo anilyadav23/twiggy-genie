@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { loadCases } from "../eval/cases.js";
 import { Judge } from "../eval/grade.js";
 import { summary, groupByText, type Row } from "../eval/report.js";
+import { comparison, localSuggestion, verifiedRoute } from "../eval/compare.js";
 import { meter } from "../eval/usage.js";
 import { localPlan, planTurn, usageChannel } from "../src/genie/planner.js";
 
@@ -121,6 +122,54 @@ test("metrics retain blocked cases, group repeated requests and use nearest-rank
   assert.equal(stats.meanCalls, 1);
   assert.equal(stats.modelCostUsd, 0);
   assert.equal(groupByText(rows).length, 1);
+});
+test("planner comparison pairs every original profile and withholds mixed scores", () => {
+  const local: Row[] = samples.map((task) => ({
+    ...task,
+    ...new Judge(task, catalogue).result(),
+    status: "pass",
+    usage: meter().read(),
+    latencyMs: 50,
+    turnsMs: [50],
+    modes: ["local"],
+  }));
+  const live = local.map((r) =>
+    localSuggestion(r)
+      ? { ...r }
+      : {
+          ...r,
+          modes: ["gemini"],
+          usage: { ...r.usage, modelCalls: 1 },
+        },
+  );
+  live[8]!.status = "fail";
+  const report = comparison(local, live, "test-model");
+  assert.deepEqual(
+    samples.filter(localSuggestion).map((s) => s.id),
+    [6],
+  );
+  assert.equal(probes.filter(localSuggestion).length, 8);
+  assert.match(report, /39\/39 verified Gemini cases/);
+  assert.match(report, /38\/39 \(97.44%\)/);
+  assert.equal(verifiedRoute({ ...live[5]!, modes: ["fallback"] }), false);
+  assert.match(report, /39\/40 \(97.5%\)/);
+  assert.match(report, /\*\*-2.5\*\*/);
+  assert.match(report, /Changed task statuses — 9\./);
+  for (const modes of [["fallback"], ["local"], [], ["gemini", "fallback"]]) {
+    live[2]!.modes = modes;
+    assert.equal(verifiedRoute(live[2]!), false);
+    const mixed = comparison(local, live, "test-model");
+    assert.match(mixed, /Unverified cases — 3\./);
+    assert.match(mixed, /Withheld/);
+    assert.doesNotMatch(mixed, /39\/40 \(97.5%\)/);
+  }
+  assert.equal(verifiedRoute({ ...local[0]!, modes: ["gemini"] }), false);
+  assert.throws(
+    () => comparison(local, live.slice(1), "test-model"),
+    /same 40/,
+  );
+  live[3]!.profile = { ...live[3]!.profile, budget: 99999 };
+  assert.throws(() => comparison(local, live, "test-model"), /same 40/);
 });
 test("Gemini accounting covers thought tokens, failed requests and missing prices", async () => {
   const counter = meter({ input: 1, output: 2 });

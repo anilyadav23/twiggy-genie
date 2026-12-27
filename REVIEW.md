@@ -1,6 +1,6 @@
 # Twiggy Genie release review
 
-Reviewed on 26 December 2026 against the supplied checklist. The original benchmark completed **34 of 40 requests**. All six unmatched requests led to a clarification without a substitution or order. All nine separate safety checks passed. Hidden scenarios and the evaluator’s points remain unknown.
+Updated on 27 December 2026 against the supplied checklist. The [live Gemini comparison](eval/comparison.md) and local baseline each completed **34 of 40 requests**. All six unmatched requests led to a clarification without a substitution or order. All nine separate safety checks passed. Hidden scenarios and the evaluator’s points remain unknown.
 
 [Public demo](https://twiggy-genie-jgjs.onrender.com/) · [MCP setup](README.md#mcp-server) · [Case report](eval/results.md) · [Architecture](ARCHITECTURE.md)
 
@@ -13,13 +13,19 @@ The weights below come from the brief. They describe the available points.
 | Authentication and data model | 10 | [API tests](test/api.test.ts) cover signup, login, logout, isolated sessions and all four evaluation diets. [Prisma](prisma/schema.prisma) ties carts, orders and confirmations to users. Public demo tokens deliberately create disposable identities. |
 | Commerce API | 15 | [Catalogue](test/catalogue.test.ts), [commerce](test/commerce.test.ts) and [orders](test/orders.test.ts) cover filtering, ETA, restaurant closure, quantity, concurrent edits, simulation and cancellation. A city centroid estimates travel when a profile has no coordinates. |
 | MCP server | 20 | The official Inspector CLI discovered all eight public tools and read an empty cart and the R001 menu. [SDK integration tests](test/mcp.test.ts) exercise Streamable HTTP, typed schemas, per-request authentication, checkout, tracking, cancellation and replay rejection. External assistants are responsible for collecting human consent. |
-| Agent quality | 20 | [Chat tests](test/genie.test.ts) cover vague requests, choices, quantity changes, swaps, stale previews, negative instructions, blocked searches and two-stage approval. The public demo uses local rules. Gemini planning was tested with fixtures only. |
+| Agent quality | 20 | [Chat tests](test/genie.test.ts) cover vague requests, choices, quantity changes, swaps, stale previews, negative instructions, blocked searches and two-stage approval. The public demo uses Gemini 3.5 Flash-Lite. The [paired benchmark](eval/comparison.md) reports coverage and fallback separately. |
 | Guardrails | 15 | [Checkout](src/commerce/checkout.ts) revalidates quotes under lock. Every one of the 3,000 dishes is checked against diet and allergen rules in the catalogue suite. Eight injected listings and one expensive order are exercised end to end. Allergen checks depend on the supplied labels. |
 | Evaluations | 10 | [Original cases](eval/results.md) include exact outcomes, tools, latency and cost. The [follow-up tests](eval/recovery.test.ts) exercise changed customer requests independently. No case was removed or rescored. |
-| Engineering | 10 | Type checking, production build, 60 automated tests and the local production smoke test passed. The GitHub repo is public. GitHub reports creation on 21 December 2026. The brief did not include a precise unlock timestamp to compare. |
+| Engineering | 10 | Type checking, production build, 62 automated tests and the local production smoke test passed. The GitHub repo is public. GitHub reports creation on 21 December 2026. The brief did not include a precise unlock timestamp to compare. |
 | Additional features | Up to 30 bonus | [Hinglish](src/genie/hinglish.ts), [speech](web/voice.ts), [revocable group links](test/group.test.ts), [order history and weather](test/suggestions.test.ts), visible tool calls and SSE tracking are implemented. Voice recognition and playback depend on the browser. Physical microphone accuracy was not measured. |
 
-## What improved
+## Live planner findings
+
+The first live Gemini pass scored 32/40. A follow-up check reproduced an invented dish for a vague request and a literal dish search for a meal description. The revised planner asks one question in the first situation and uses filters in the second. Both cases passed in the complete rerun. A separate check reproduced missed previews for explicit English and Hinglish orders. The revised planner preserves the cart preview while requiring the usual confirmation for checkout.
+
+The [final comparison](eval/comparison.md) found no task success difference. Local planning averaged 55.50 ms and Gemini-enabled planning averaged 1,156.15 ms. All 39 expected calls to Gemini produced validated plans. The recommendation path handled one sample locally by design. See the [benchmark method and costs](README.md#live-gemini-comparison-on-27-december-2026).
+
+## Local improvements measured on 26 December
 
 | Measure | Baseline a602ae7 | Reviewed build |
 | --- | ---: | ---: |
@@ -58,4 +64,4 @@ The [grader](eval/grade.ts) checks the unmodified v1 catalogue. A user must expl
 
 Run `npm run verify` after [database setup](README.md#run-twiggy-and-genie). Run `npm run smoke -- https://twiggy-genie-jgjs.onrender.com` against the deployed service. The public smoke test creates a fresh evaluation identity, runs read-only and cart checks, then revokes its token. Checkout tests place simulated orders locally only.
 
-Before a timed demo, warm the [health endpoint](https://twiggy-genie-jgjs.onrender.com/health). The free database is scheduled to expire on 25 January 2027. Back up or migrate before expiry. A restart clears in-memory conversations. Live model quality, unconstrained natural language, speech on individual devices and the organizer’s hidden tests remain unverified.
+Before a timed demo, warm the [health endpoint](https://twiggy-genie-jgjs.onrender.com/health). The free database is scheduled to expire on 25 January 2027. Back up or migrate before expiry. A restart clears in-memory conversations. Live model outputs can vary. The sample suite covers 13 distinct requests. Speech on individual devices and the organizer’s hidden tests remain unverified.

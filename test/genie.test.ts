@@ -438,6 +438,69 @@ test("a model proposal cannot silently swap a requested dish or convert browsing
     assert.equal(plan.plan.dish, "masala dosa");
   }
 });
+test("Gemini keeps clear orders, meal filters and ambiguous requests distinct", async () => {
+  async function proposed(message: string, args: object) {
+    const result = await planTurn(message, [], "fixture", async () =>
+      Response.json({
+        steps: [{ type: "function_call", name: "plan_meal", arguments: args }],
+      }),
+    );
+    assert.equal(result.mode, "gemini");
+    return result.plan;
+  }
+
+  const lunch = await proposed("get me a light jain lunch", {
+    intent: "browse",
+    dish: "light lunch",
+    diet: "jain",
+  });
+  assert.equal(lunch.dish, undefined);
+  assert.equal(lunch.diet, "jain");
+  assert.equal(lunch.maxSpice, 2);
+  assert.equal(lunch.intent, "browse");
+  const vague = await proposed("something nice", {
+    intent: "browse",
+    dish: "gourmet special",
+  });
+  assert.equal(vague.intent, "clarify");
+  assert.equal(vague.dish, undefined);
+  const named = await proposed("Any falafel nearby?", {
+    intent: "browse",
+    dish: "falafel",
+  });
+  assert.equal(named.intent, "browse");
+  assert.equal(named.dish, "falafel");
+
+  const dosa = await proposed(
+    "Order a spicy dosa under ₹300 in 30 minutes without peanuts",
+    {
+      intent: "browse",
+      dish: "dosa",
+      minSpice: 3,
+      maxTotal: 300,
+    },
+  );
+  assert.equal(dosa.intent, "add");
+  assert.equal(dosa.maxTotal, 299);
+  assert.equal(dosa.minSpice, 4);
+  assert.deepEqual(dosa.allergens, ["peanut"]);
+  const dessert = await proposed("Mujhe ek dessert chahiye", {
+    intent: "clarify",
+    dish: "dessert",
+    quantity: 1,
+  });
+  assert.equal(dessert.intent, "add");
+  assert.equal(dessert.dish, "desserts");
+  for (const query of [
+    "Can I order a dosa?",
+    "Order dosa or idli",
+    "Show me dosa to order",
+    "Don't order dosa",
+  ]) {
+    const suggestion = await proposed(query, { intent: "add", dish: "dosa" });
+    assert.notEqual(suggestion.intent, "add", query);
+  }
+});
 test("Gemini function calls have bounded authority and an offline fallback", async () => {
   const fake: typeof fetch = async (_url, options) => {
     assert.equal(JSON.parse(String(options?.body)).tools[0].name, "plan_meal");
