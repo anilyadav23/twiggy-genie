@@ -83,6 +83,14 @@ const words: Record<string, string> = {
   वाला: "wala",
   हाँ: "haan",
   हां: "haan",
+  हा: "ha",
+  हाँजी: "haanji",
+  हांजी: "haanji",
+  ठीक: "theek",
+  दीजिए: "dijiye",
+  दीजिये: "dijiye",
+  करदो: "kardo",
+  कन्फर्म: "confirm",
   जी: "ji",
   अभी: "abhi",
   कहाँ: "kahan",
@@ -119,22 +127,41 @@ export function romanize(text: string) {
     .trim();
 }
 export const isHinglish = (s: string) =>
-  /[\u0900-\u097f]|\b(mujhe|chahiye|chahie|karo|karna|kar do|kar dena|bina|wala|wali|mein|nahi|nahin|haan|dikhao|dikha do|batao|mangwao|mangao|lao|de do|bhejo|kuch|teekha|tikha|teekhi|kam|hatao|hata do|nikaal do|kya|kahan|kaha|pehla|dusra|teesra|andar|tak|rupaye|moongfali|shakahari|badlo|badal do|ki jagah)\b/i.test(
+  /[\u0900-\u097f]|\b(mujhe|chahiye|chahie|karo|karna|k[ae]?r ?(?:do|dijiye)|kar dena|bina|wala|wali|mein|nahi|nahin|haa?n?(?:ji)?|th[e]?ik hai|theek hai|dikhao|dikha do|batao|mangwao|mangao|lao|de do|bhejo|kuch|teekha|tikha|teekhi|kam|hatao|hata do|nikaal do|kya|kahan|kaha|pehla|dusra|teesra|andar|tak|rupaye|moongfali|shakahari|badlo|badal do|ki jagah)\b/i.test(
     s,
   );
+
+// Match a complete reply, never a substring or a fuzzy match. Keep questions,
+// negations and conditions intact. "do" can also mean the quantity two.
+const simpleYes =
+  /^(?:yes|yeah|yep|yup|sure|ok|okay|(?:ji )?haa?n?(?: ?ji)?|theek hai|thik hai|bilkul)$/;
+const doIt = /^(?:k[ae]?r ?(?:do|dijiye|dijie)|karo)$/;
+const checkoutAction =
+  /^(?:(?:order(?: place)?|confirm|place) (?:k[ae]?r ?(?:do|dijiye|dijie)|karo)|place (?:it|the order|my order|order)|confirm(?: the order)?|go ahead)$/;
+
+function affirmative(s: string) {
+  const reply = s.replace(/, */g, " ").replace(/^please | please$/g, "");
+  if (simpleYes.test(reply) || doIt.test(reply)) return "yes";
+  // "Yes, place it" can only address checkout. Never reinterpret it as
+  // agreement to change a search or choose a suggestion.
+  const action = reply.replace(
+    /^(?:yes|yeah|ok|okay|(?:ji )?haa?n?(?: ?ji)?) (?:please )?/,
+    "",
+  );
+  if (doIt.test(action)) return "yes";
+  if (checkoutAction.test(action)) return "confirm";
+}
 
 export function command(text: string) {
   const s = romanize(text)
     .replace(/[!.]+$/g, "")
     .trim();
+  const answer = affirmative(s);
+  if (answer) return answer;
   if (
-    /^(ji )?(haan|han)( ji| please|,? (order |confirm |place |order place )?kar (do|dijiye))?$/.test(
+    /^(abhi )?(nahi|nahin|(order )?mat (karo|karna|k[ae]?r ?do)|rehne do|ruk jao)$/.test(
       s,
     )
-  )
-    return "yes";
-  if (
-    /^(abhi )?(nahi|nahin|(order )?mat (karo|karna)|rehne do|ruk jao)$/.test(s)
   )
     return "no";
   if (/^(mera )?order (kaha[n]? hai|track karo|status batao)$/.test(s))
@@ -142,7 +169,9 @@ export function command(text: string) {
   if (/^(mera )?order cancel (karo|kar do)$/.test(s)) return "cancel my order";
   if (/^cart (khali|khaali|clear) (karo|kar do)$/.test(s)) return "clear cart";
   if (/^(mera )?cart dikhao$/.test(s)) return "view cart";
-  if (/^(order |cart )?(review|preview|checkout)( karo| dikhao)?$/.test(s))
+  if (
+    /^(mera )?(order |cart )?(review|preview|checkout)( karo| dikhao)?$/.test(s)
+  )
     return "preview";
   const choice = s.match(
     /^(pehla|pahla|dusra|doosra|teesra|tisra)( wala| wali)?( add karo| kar do)?$/,

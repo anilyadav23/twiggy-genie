@@ -69,11 +69,113 @@ test("Hindi dictation and Roman Hinglish extract the same cap, exclusions, spice
     ["dairy", "peanut"],
   );
   assert.equal(command("order mat karo"), "no");
-  assert.equal(command("Haan, place kar do."), "yes");
-  assert.equal(command("हाँ, ऑर्डर प्लेस कर दो।"), "yes");
-  for (const phrase of ["haan?", "yes?", "हाँ?", "ha", "haan lekin ruko"]) {
-    assert.notEqual(command(phrase), "yes");
+  assert.equal(command("Mera order preview dikhao."), "preview");
+});
+test("short English and Hindi replies require a complete affirmative phrase", () => {
+  for (const phrase of [
+    "ha",
+    "Ha!",
+    "haa",
+    "हाँ",
+    "हां जी",
+    "हा",
+    "haanji",
+    "ji haan",
+    "yes",
+    "Yes, please.",
+    "yeah",
+    "yep",
+    "OK",
+    "okay",
+    "sure",
+    "bilkul",
+    "thik hai",
+    "ठीक है",
+    "ker do",
+    "kar do",
+    "kardo",
+    "krdo",
+    "कर दो",
+    "कर दीजिए",
+    "haan, ker do please",
+  ]) {
+    assert.equal(command(phrase), "yes", phrase);
   }
+  for (const phrase of [
+    "Yes, place it.",
+    "place order",
+    "Haan, place kar do.",
+    "हाँ, ऑर्डर प्लेस कर दो।",
+    "confirm kar do",
+    "order ker do",
+    "Yes please place the order!",
+  ]) {
+    assert.equal(command(phrase), "confirm", phrase);
+  }
+  for (const phrase of [
+    "ha?",
+    "haan?",
+    "yes?",
+    "हाँ?",
+    "haan lekin ruko",
+    "ker do?",
+    "kar 2",
+    "no",
+    "don't place it",
+    "ha ha",
+    "okay but wait",
+    "kar do agar 200 se kam hai",
+    "mat kar do",
+    "do",
+    "yes, cancel it",
+    "do kar do",
+    "haan nahi",
+    "ha, par pehle total batao",
+  ]) {
+    assert.ok(!["yes", "confirm"].includes(command(phrase)), phrase);
+  }
+});
+test("short replies follow choices and previews without skipping a step", async () => {
+  const { token, user } = await evalUser("veg");
+  const empty = await chat(token, "ker do");
+  assert.deepEqual(empty.tools, []);
+  assert.match(empty.text, /review/i);
+  const options = await chat(token, "Masala dosa dikhao");
+  assert.ok(options.offers && options.offers.length > 1);
+  const which = await chat(token, "ha");
+  assert.match(which.text, /Kaunsa/);
+  assert.deepEqual(which.tools, []);
+  assert.deepEqual(which.offers, options.offers);
+  const preview = await chat(token, "pehla wala");
+  assert.ok(preview.approval);
+  const ask = {
+    kind: "text" as const,
+    message: "ker do",
+    nonce: preview.approval.nonce,
+  };
+  const order = await chat(token, ask);
+  assert.equal(order.order?.total, preview.approval.total);
+  assert.equal((await chat(token, ask)).order, undefined);
+  assert.equal(await db.order.count({ where: { userId: user.id } }), 1);
+});
+test("agreeing to a single suggestion adds it for review, then ha confirms once", async () => {
+  const { token, user } = await evalUser("veg");
+  const options = await chat(
+    token,
+    "Show me spicy dosa under 300 rupees in 20 minutes",
+  );
+  assert.equal(options.offers?.length, 1, options.text);
+  const selected = await chat(token, "kar do");
+  assert.ok(selected.approval);
+  assert.equal(selected.approval.items[0]?.dish.id, options.offers[0]?.dish.id);
+  assert.equal(await db.order.count({ where: { userId: user.id } }), 0);
+  const placed = await chat(token, {
+    kind: "text",
+    message: "ha",
+    nonce: selected.approval.nonce,
+  });
+  assert.ok(placed.order);
+  assert.equal(await db.order.count({ where: { userId: user.id } }), 1);
 });
 test("Hinglish choice, quantity, refusal and separate Hindi approval use the normal checkout gate", async () => {
   const { token, user } = await evalUser("veg");
@@ -269,6 +371,10 @@ test("spoken checkout phrases require the current preview and cannot be replayed
     "yes, place it only if it's cheaper",
     "Yes, place it. Wait!",
     "Haan, place kar do?",
+    "ha?",
+    "ker do, only if it arrives in 5 minutes",
+    "haan nahi",
+    "Ok, wait.",
     "haan lekin ruko",
   ]) {
     const ambiguous = await approve(question, (await preview()).nonce);
@@ -418,6 +524,16 @@ test("alternatives keep explicit restrictions, require a fresh choice and expire
   const { token } = await evalUser("nonveg");
   const miss =
     "show me vegetarian pizza under ₹300 in 40 minutes without dairy";
+  await chat(token, miss);
+  const alternate = await chat(token, "ker do");
+  assert.ok(alternate.offers?.length);
+  assert.equal(alternate.approval, undefined);
+  assert.equal(alternate.order, undefined);
+  assert.ok(!alternate.tools.includes("add_to_cart"));
+  await chat(token, miss);
+  const explicit = await chat(token, "Yes, place it.");
+  assert.deepEqual(explicit.tools, []);
+  assert.equal(explicit.offers, undefined);
   const initial = await chat(token, miss);
   assert.equal(initial.offers, undefined);
   assert.ok(initial.events.some((e) => e.type === "alternatives"));

@@ -36,11 +36,9 @@ export function transcriptionRoutes() {
         res,
         (err) => {
           if (err) {
-            res
-              .status(err.type === "entity.too.large" ? 413 : 400)
-              .json({
-                error: "Invalid or oversized recording. Try a shorter clip.",
-              });
+            res.status(err.type === "entity.too.large" ? 413 : 400).json({
+              error: "Invalid or oversized recording. Try a shorter clip.",
+            });
             return;
           }
           next();
@@ -50,12 +48,10 @@ export function transcriptionRoutes() {
     async (req, res) => {
       const key = process.env.GEMINI_API_KEY;
       if (!key) {
-        res
-          .status(503)
-          .json({
-            error:
-              "Gemini transcription is unavailable. Try browser dictation or type instead.",
-          });
+        res.status(503).json({
+          error:
+            "Gemini transcription is unavailable. Try browser dictation or type instead.",
+        });
         return;
       }
       const lang = req.query.lang;
@@ -82,7 +78,7 @@ export function transcriptionRoutes() {
       try {
         const language =
           lang === "hi-IN"
-            ? "Hindi mixed with English (Hinglish). Use Latin letters for Hindi words"
+            ? 'Hindi mixed with English (Hinglish). Use Latin letters for Hindi words. Keep "do" in "kar do" as a verb, not the digit 2. Preserve questions and hesitation'
             : "Indian English, which may include Hindi food names";
         const response = await fetch(
           "https://generativelanguage.googleapis.com/v1beta/interactions",
@@ -126,12 +122,9 @@ export function transcriptionRoutes() {
           },
         );
         if (response.status === 429) {
-          res
-            .status(429)
-            .json({
-              error:
-                "Gemini is busy. Try again later or use browser dictation.",
-            });
+          res.status(429).json({
+            error: "Gemini is busy. Try again later or use browser dictation.",
+          });
           return;
         }
         if (!response.ok) throw Error("Transcription unavailable");
@@ -146,24 +139,20 @@ export function transcriptionRoutes() {
         );
         const { transcript } = transcriptSchema.parse(JSON.parse(content.text));
         if (!transcript) {
-          res
-            .status(422)
-            .json({
-              error:
-                "No clear speech detected. Move closer to the microphone and try again.",
-            });
+          res.status(422).json({
+            error:
+              "No clear speech detected. Move closer to the microphone and try again.",
+          });
           return;
         }
         res.json({ transcript });
       } catch {
         if (!cancel.signal.aborted)
-          res
-            .status(signal.aborted ? 504 : 502)
-            .json({
-              error: signal.aborted
-                ? "Transcription timed out. Try a shorter recording."
-                : "Couldn’t transcribe this recording. Try again or use browser dictation.",
-            });
+          res.status(signal.aborted ? 504 : 502).json({
+            error: signal.aborted
+              ? "Transcription timed out. Try a shorter recording."
+              : "Couldn’t transcribe this recording. Try again or use browser dictation.",
+          });
       }
     },
   );

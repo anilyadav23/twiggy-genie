@@ -27,10 +27,6 @@ export type Conversation = {
   suggestions?: Suggestions;
   orderId?: string;
 };
-// Only whole utterances count. Keep "yes, place it" distinct from a bare
-// "yes" that can also mean "show alternatives" outside checkout.
-const yes =
-  /^(?:yes|yes,? please|confirm|place order|place it|go ahead|haan|yes,? (?:please )?place (?:it|the order|my order|order))$/;
 const names = ["first", "second", "third"];
 const cuisines = new Set([
   "south indian",
@@ -100,20 +96,16 @@ export async function respond(
   const previous = state.suggestions;
   const retry = state.retry;
   const raw = input.kind === "text" ? command(input.message) : "";
+  // A short answer belongs to the last question. An old approval token
+  // cannot double as permission to change the cart or retry a search.
+  const shortReply =
+    raw === "yes" && input.kind === "text" && !input.nonce && !pending;
   const message =
-    retry?.prompt &&
-    !pending &&
-    input.kind === "text" &&
-    !input.nonce &&
-    /^(yes|yes please)$/.test(raw)
-      ? retry.prompt.toLowerCase()
-      : raw;
+    shortReply && retry?.prompt ? retry.prompt.toLowerCase() : raw;
+  const approving = message === "yes" || message === "confirm";
   if (input.kind === "text") {
     if (isHinglish(input.message)) state.hinglish = true;
-    else if (
-      !yes.test(message) &&
-      !/^(no|first|second|third|[123])$/.test(message)
-    )
+    else if (!approving && !/^(no|first|second|third|[123])$/.test(message))
       state.hinglish = false;
   }
   const hi = state.hinglish;
@@ -153,7 +145,18 @@ export async function respond(
       },
     });
   }
-  if (input.kind === "text" && yes.test(message)) {
+  if (shortReply && previous && approving) {
+    if (previous.offers.length === 1)
+      return addOffer(previous.offers[0]!, previous.plan, previous.version);
+    state.suggestions = previous;
+    emit({
+      type: "offers",
+      offers: previous.offers,
+      quantity: previous.plan.quantity ?? 1,
+    });
+    return hi ? "Kaunsa option add karoon?" : "Which option should I add?";
+  }
+  if (input.kind === "text" && approving) {
     if (!pending || input.nonce !== pending.approval.nonce)
       return hi
         ? "Pehle apna cart review kijiye."
@@ -186,7 +189,12 @@ export async function respond(
   }
   // A question, qualification or correction must not reach the meal planner
   // as an instruction to add something or approve the current cart.
-  if (pending && /^(?:yes|haan|han|place it|go ahead)\b/.test(message))
+  if (
+    pending &&
+    /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|(?:ji )?haa?n?(?: ?ji)?|k[ae]?r ?do|karo|theek hai|thik hai|bilkul|confirm|place it|go ahead)\b/.test(
+      message,
+    )
+  )
     return hi
       ? "Order place nahi hua. Cart dobara check kijiye."
       : "I haven’t placed an order. Review your cart again to confirm.";

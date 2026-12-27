@@ -61,7 +61,9 @@ Gemini voice uses the same server key as the planner. Twiggy keeps recordings in
 
 Genie reads the reply after you send a dictated message. Use the speaker on a reply to play or stop it. In **Hinglish**, previews include the restaurant, items, amount, delivery time and confirmation question. Genie uses Hindi script with a Hindi voice. Otherwise it uses Roman Hindi, preferring an Indian English voice when available. Spoken previews omit the delivery address. Pronunciation depends on your browser and device.
 
-Try “Masala dosa dikhao”, then “pehla wala” and “isko do kar do” if the budget allows. “Abhi nahi” declines the preview. “Cart review karo” asks for a fresh one. Send “Yes, place it.”, “Haan, order place kar do” or “हाँ” only when ready to confirm the current preview. Questions and conditional replies cannot approve it. The local parser handles common Roman Hindi and Devanagari phrases, including “Mujhe 300 rupaye se kam mein kuch teekha veg chahiye 30 minute mein bina moongfali”. It has a limited vocabulary, and some replies are in English.
+Try “Masala dosa dikhao”, then “pehla wala” and “isko do kar do” if the budget allows. “Abhi nahi” declines the preview. “Cart review karo” asks for a fresh one.
+
+Short replies like “ha”, “haan ji”, “yes”, “ker do”, “kar do”, “ठीक है” and “हाँ” depend on the last question. If Genie offered alternatives, it shows them. With one suggestion it adds the dish for review. With multiple suggestions it asks which dish you want. **After a cart preview, sending a short yes can place the simulated order.** “Yes, place it” and “Haan, order place kar do” only apply to checkout. Questions and conditional replies cannot approve it. The local parser supports common Roman Hindi and Devanagari phrases. Some replies are in English.
 
 ### Share a group order
 
