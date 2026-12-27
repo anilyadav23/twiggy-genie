@@ -1,0 +1,51 @@
+name: Twiggy uptime
+
+on:
+  workflow_dispatch:
+  schedule:
+    # UTC. Avoid the start of the hour, when the scheduler is busiest.
+    - cron: "11,26,41,56 * 27-31 12 *"
+    - cron: "11,26,41,56 * 1-21 1 *"
+
+permissions: {}
+concurrency:
+  group: twiggy-uptime
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    if: github.repository == 'anilyadav23/twiggy-genie' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      expired: ${{ steps.check.outputs.expired }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/uptime.mjs
+          sparse-checkout-cone-mode: false
+      - name: Check the homepage and database
+        id: check
+        run: node scripts/uptime.mjs check
+      - name: Open or resolve an incident
+        if: steps.check.outputs.expired == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/uptime.mjs report
+
+  stop:
+    needs: monitor
+    if: needs.monitor.outputs.expired == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Disable this monitor at the end of its 25-day window
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT repos/anilyadav23/twiggy-genie/actions/workflows/uptime.yml/disable

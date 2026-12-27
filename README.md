@@ -408,6 +408,12 @@ The [Vercel configuration](vercel.json) serves the built frontend and routes `/a
 
 Run `npx vercel deploy --prod` from the linked directory. The production build applies migrations and seeds the catalogue. This database is separate from Render, so create an account or request a fresh evaluation token on the same host as the MCP endpoint. Idle functions and databases may need time to wake up, and usage quotas apply.
 
+#### Uptime alerts
+
+The [GitHub Actions monitor](https://github.com/anilyadav23/twiggy-genie/actions/workflows/uptime.yml) checks the public homepage and database-backed `/health` endpoint about every 15 minutes. It retries twice, waiting 20 seconds between attempts. Three consecutive failures open a public issue assigned to the repository owner. A successful check posts a recovery comment and closes the issue. The monitor uses no Gemini calls or application credentials. See [the probe](scripts/uptime.mjs) and [incident tests](test/uptime.test.mjs).
+
+The 25-day window ends on January 21, 2027 at 10:32:48 AM IST. The first run after expiry skips probing and disables the workflow. Scheduled runs can be delayed. For an immediate check during the monitoring window, choose **Run workflow** on the Actions page.
+
 ### Render
 
 The [Render Blueprint](render.yaml) defines a free Node service and a private PostgreSQL 17 database in Singapore. Use the repository's `main` branch for a new Blueprint. Review the plan before applying it. For an existing deployment, update the existing service instead of creating duplicates. Service auto-deploy is off. The app binds to `0.0.0.0` on Render's assigned port and serves Genie, the commerce API and MCP together.

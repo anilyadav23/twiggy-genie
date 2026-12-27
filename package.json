@@ -27,7 +27,7 @@
     "eval:compare": "tsx eval/run.ts --compare",
     "eval:recovery": "tsx --test --test-concurrency=1 eval/recovery.test.ts",
     "verify": "npm run typecheck && npm run build && npm test && npm run eval && npm run eval:recovery",
-    "test": "tsx --test --test-concurrency=1 test/*.test.ts"
+    "test": "tsx --test --test-concurrency=1 test/*.test.ts test/uptime.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
