@@ -158,7 +158,7 @@ export function Basket({
       <div className="prefs">
         <div className="flex items-center justify-between">
           <h3>Your preferences</h3>
-          <button onClick={() => panel("profile")}>
+          <button disabled={busy} onClick={() => panel("profile")}>
             <Pencil size={14} />
             Edit
           </button>

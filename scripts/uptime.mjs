@@ -6,7 +6,8 @@ const origin = "https://twiggy-genie-sigma-neon.vercel.app";
 const repo = "anilyadav23/twiggy-genie";
 const title = "Twiggy Genie is unavailable on Vercel";
 const marker = "<!-- twiggy-uptime-20261227 -->";
-export const cutoff = Date.parse("2027-01-21T05:02:48Z");
+// Exclusive end of January 31 in the project's local time zone.
+export const cutoff = Date.parse("2027-02-01T00:00:00+05:30");
 
 async function probe(path, get) {
   try {
@@ -43,12 +44,14 @@ export async function check(get = fetch, wait = sleep, now = Date.now) {
     const failures = (
       await Promise.all(["/", "/health"].map((p) => probe(p, get)))
     ).filter(Boolean);
+    const completedAt = now();
+    if (completedAt >= cutoff) return { expired: true };
     if (!failures.length || attempt === 3)
       return {
         expired: false,
         failures,
         attempt,
-        at: new Date(now()).toISOString(),
+        at: new Date(completedAt).toISOString(),
       };
     await wait(20_000);
   }

@@ -5,7 +5,9 @@ on:
   schedule:
     # UTC. Avoid the start of the hour, when the scheduler is busiest.
     - cron: "11,26,41,56 * 27-31 12 *"
-    - cron: "11,26,41,56 * 1-21 1 *"
+    - cron: "11,26,41,56 * * 1 *"
+    # A chance to disable the workflow if late January runs are delayed.
+    - cron: "11 0,6,12 1 2 *"
 
 permissions: {}
 concurrency:
@@ -45,7 +47,7 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Disable this monitor at the end of its 25-day window
+      - name: Disable this monitor after January 31 in India
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api --method PUT repos/anilyadav23/twiggy-genie/actions/workflows/uptime.yml/disable

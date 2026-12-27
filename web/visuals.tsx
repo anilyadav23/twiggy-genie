@@ -71,7 +71,13 @@ const dishes = [
   ["A light bite", "Find me a light South Indian breakfast"],
   ["Something sweet", "Show me desserts"],
 ];
-export function Welcome({ send }: { send: (s: string) => void }) {
+export function Welcome({
+  send,
+  disabled,
+}: {
+  send: (s: string) => void;
+  disabled: boolean;
+}) {
   const meal = mealAt();
   return (
     <div className="welcome">
@@ -89,7 +95,12 @@ export function Welcome({ send }: { send: (s: string) => void }) {
       </p>
       <div className="ideas">
         {dishes.map(([label, prompt], i) => (
-          <button key={label} onClick={() => send(prompt!)} className="idea">
+          <button
+            key={label}
+            disabled={disabled}
+            onClick={() => send(prompt!)}
+            className="idea"
+          >
             <div className={"food photo" + i} />
             <span>
               {label}
@@ -101,19 +112,26 @@ export function Welcome({ send }: { send: (s: string) => void }) {
       <div className="flex flex-wrap justify-center gap-2.5 quick">
         <button
           className="mealPick"
+          disabled={disabled}
           onClick={() => send("Suggest something for me right now")}
         >
           <Sparkles size={16} />
           {meal[0]!.toUpperCase() + meal.slice(1)} picks
         </button>
-        <button onClick={() => send("Show me my usual")}>
+        <button disabled={disabled} onClick={() => send("Show me my usual")}>
           <History size={16} /> My usual
         </button>
-        <button onClick={() => send("Show me something under ₹250")}>
+        <button
+          disabled={disabled}
+          onClick={() => send("Show me something under ₹250")}
+        >
           <Wallet size={16} />
           Under ₹250
         </button>
-        <button onClick={() => send("Find a meal in 30 minutes")}>
+        <button
+          disabled={disabled}
+          onClick={() => send("Find a meal in 30 minutes")}
+        >
           <Clock3 size={16} />
           In 30 minutes
         </button>

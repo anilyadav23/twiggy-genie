@@ -2,6 +2,16 @@
 
 [Open Genie](https://twiggy-genie-sigma-neon.vercel.app/) · [Health check](https://twiggy-genie-sigma-neon.vercel.app/health) · [Architecture](ARCHITECTURE.md) · [Planner comparison](eval/comparison.md) · [Checklist review](REVIEW.md)
 
+[Test logins](#test-logins) · [Setup](#run-twiggy-and-genie) · [Environment template](.env.example) · [Feature status](#feature-status) · [AI usage log](#ai-usage-log) · [Design trade-offs](ARCHITECTURE.md#architecture-trade-offs)
+
+## Test logins
+
+**Browser demo.** Open [Genie on Vercel](https://twiggy-genie-sigma-neon.vercel.app/) in a new incognito window. The app creates a two-hour demo session automatically. No email, password or personal API key is required. Try “Order a spicy vegetarian dosa under ₹300, no peanuts”. Review the live cart and choose **Not now** to stop before checkout.
+
+**Account testing.** Open **Account and preferences** → **Using demo profile · Sign in** → **New to Twiggy? Create an account**. Use a test email, a unique 12–128 character password and a fictional delivery address in a supported city. Sign out from the account menu and sign back in with those credentials. Each account has its own profile, cart and orders. There is no shared reviewer password.
+
+**MCP testing.** Use the command below for a separate user. The token works on the same host that issued it. [Connection instructions and all eight tool names](#mcp-server) are included below.
+
 **Public MCP endpoint** — `https://twiggy-genie-sigma-neon.vercel.app/mcp` over Streamable HTTP. The demo uses Gemini 3.5 Flash-Lite for meal planning and simulates orders. Genie may send the current food request, cart dish names and limited search context to Gemini. Keep personal details out of chat. The Vercel deployment uses its own Neon database. The original [Render demo](https://twiggy-genie-jgjs.onrender.com) uses a separate database scheduled to expire on January 25, 2027.
 
 Create a fresh demo user from a terminal. Copy only the returned `token` value into the MCP client's bearer token field. Treat it as a password and keep it out of shared logs.
@@ -15,6 +25,19 @@ curl -sS -X POST https://twiggy-genie-sigma-neon.vercel.app/api/eval/token \
 Twiggy Genie is a food-ordering assistant for six Indian cities. The goal is to let someone order through Twiggy's own chat or an external MCP client with the same dietary, budget and checkout rules.
 
 The [Genie web agent](#genie-web-agent) and external clients use the same eight [MCP tools](#mcp-server) for search, menus, carts, checkout, tracking and cancellation. Express handles authentication and profile settings. PostgreSQL stores the catalogue, carts, orders and checkout confirmations. All deliveries are simulated.
+
+## Feature status
+
+| Area | Status | How to verify |
+| --- | --- | --- |
+| Auth and commerce | Implemented | [Profile and API](#authentication-and-profiles), 120 restaurants, 3,000 dishes, distance-based ETA and simulated order tracking |
+| MCP | Live on Vercel | [Streamable HTTP](#mcp-server) with a per-user bearer token, typed tools and expiring checkout quotes |
+| Genie and guardrails | Implemented | [Chat](#following-a-conversation) streams tool calls, handles edits, checks dietary limits and requires a second approval above ₹2,000 |
+| Personalization and groups | Implemented | Try “Show me my usual” after a delivered order, ask for a suggestion, or share an active cart. Weather depends on provider availability. |
+| English and Hinglish voice | Browser dependent | Review the transcript before sending. Microphone permission and installed voices affect speech input and playback. |
+| Evaluation | 34/40 local, zero observed violations | [Results](#automated-evaluations) include six catalogue mismatches. Three local fallbacks prevented a full Gemini score. |
+
+The demo simulates all deliveries and takes no payments. The [release review](REVIEW.md) covers the verification evidence and remaining limits.
 
 ## Run Twiggy and Genie
 
@@ -252,13 +275,13 @@ If a dish fits, Genie should show the restaurant, dish, quantity, total and ETA,
 | FastAPI commerce and MCP service with a React frontend | Convenient for Python-based agent experiments and evaluations | API contracts must stay aligned across Python and TypeScript |
 | Independently deployed commerce, MCP and agent services | Scale and release each service separately | More network calls, credentials and failure modes to handle |
 
-**Selected approach** — TypeScript, Node.js, Express and PostgreSQL with Prisma. The React chat uses a server-side client built with the official MCP TypeScript SDK. It connects to the same authenticated `/mcp` endpoint as external clients. Commerce owns the business rules and database writes.
+**Selected approach** — TypeScript, Node.js, Express and PostgreSQL with Prisma. The React chat uses a server-side client built with the official MCP TypeScript SDK. Genie connects over loopback HTTP on a persistent server and linked SDK transports inside a Vercel function. External clients use the public `/mcp` endpoint. All paths use the same authenticated tool definitions. Commerce owns the business rules and database writes. See [architecture trade-offs](ARCHITECTURE.md#architecture-trade-offs).
 
 ```text
 React chat + cart ──► Genie agent ───┐
-                                     ├──► /mcp ──► Commerce ──► PostgreSQL
-External MCP client ─────────────────┘                 ▲
-Profile and account API ───────────────────────────────┘
+                                     ├──► MCP tools ──► Commerce ──► PostgreSQL
+External MCP client ──► /mcp ────────┘                      ▲
+Profile and account API ────────────────────────────────────┘
 ```
 
 Use a tool-calling model to interpret language and propose actions. A small state machine tracks the active item, cart version and pending approval. “Make it two” updates a single known item. With no clear item, ask “Which dish should I make two of?” A swap should validate the replacement before removing the original. Every edit requires a fresh preview.
@@ -412,6 +435,19 @@ Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in the ignored `.env`. Runnin
 
 If a provider incident causes fallbacks, wait for service recovery and run `npm run eval -- --recheck`. This replays only fallback cases from the last paired run against fresh users with the original dataset. It records diagnostics in `.local/recheck.json` without replacing any scored reports. The recheck uses additional model quota.
 
+## AI usage log
+
+OpenAI Codex assisted with design, code generation, debugging, testing, documentation and deployment. This log groups work by date and links to representative changes. It summarizes the development sessions and omits private prompts, credentials and account details.
+
+| Date (IST) | Work assisted by Codex | Checks and corrections |
+| --- | --- | --- |
+| 21–22 Dec 2026 | Compared architectures, then implemented the [commerce backend](https://github.com/anilyadav23/twiggy-genie/commit/0b03c97), authentication, seeding, search and cart logic. | Checked the supplied catalogue, user isolation, diet rules, price limits and travel estimates. |
+| 25 Dec | Implemented [checkout](https://github.com/anilyadav23/twiggy-genie/commit/8de27d8), the [MCP server](https://github.com/anilyadav23/twiggy-genie/commit/c2b147a), the [Genie interface and planner](https://github.com/anilyadav23/twiggy-genie/commit/60c97c8) and the [evaluation runner](https://github.com/anilyadav23/twiggy-genie/commit/2813e68). | An early run selected another restaurant for a named request. Exact restaurant matching and refusal tests now cover that case. |
+| 26 Dec | Added [deployment support](https://github.com/anilyadav23/twiggy-genie/commit/6b7ff17), voice, group carts, recommendations and [recovery tests](https://github.com/anilyadav23/twiggy-genie/commit/38d08bf). | Verified that a failed search retains the requested quantity, limits and exclusions when the customer asks for alternatives. |
+| 27 Dec | Added [voice transcription](https://github.com/anilyadav23/twiggy-genie/commit/654f5f1), Hinglish confirmations, [Vercel support](https://github.com/anilyadav23/twiggy-genie/commit/965b383), monitoring and [safer substitutions](https://github.com/anilyadav23/twiggy-genie/commit/d3ab093). | Replayed the paneer swap, compared both planners and checked the live demo. A fresh Chrome session exposed a startup race. Profile actions now wait for the demo profile to load. |
+
+**AI in the running app.** Gemini can propose a typed meal plan and transcribe a recording when the user requests it. The model receives the current request, cart dish names and limited search context for planning. The app validates the plan and the commerce service enforces diet, budget, quote expiry and ownership. Only a separate confirmation can place an order. The local planner works without a Gemini key. [Evaluation results](#automated-evaluations) distinguish model responses, local suggestions and fallbacks.
+
 ## Deploy and verify
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the request paths, trust boundaries, checkout sequence, simulator and recovery procedures.
@@ -424,9 +460,9 @@ Run `npx vercel deploy --prod` from the linked directory. The production build a
 
 #### Uptime alerts
 
-The [GitHub Actions monitor](https://github.com/anilyadav23/twiggy-genie/actions/workflows/uptime.yml) checks the public homepage and database-backed `/health` endpoint about every 15 minutes. It retries twice, waiting 20 seconds between attempts. Three consecutive failures open a public issue assigned to the repository owner. A successful check posts a recovery comment and closes the issue. The monitor uses no Gemini calls or application credentials. See [the probe](scripts/uptime.mjs) and [incident tests](test/uptime.test.mjs).
+The [GitHub Actions monitor](https://github.com/anilyadav23/twiggy-genie/actions/workflows/uptime.yml) schedules checks of the public homepage and database-backed `/health` endpoint every 15 minutes. It retries twice, waiting 20 seconds between attempts. Three consecutive failures open a public issue assigned to @anilyadav23. A successful check posts a recovery comment and closes the issue. The monitor uses no Gemini calls or application credentials. See [the probe](scripts/uptime.mjs) and [incident tests](test/uptime.test.mjs).
 
-The 25-day window ends on January 21, 2027 at 10:32:48 AM IST. The first run after expiry skips probing and disables the workflow. Scheduled runs can be delayed. For an immediate check during the monitoring window, choose **Run workflow** on the Actions page.
+Monitoring covers **31 January 2027 in full**. Probes stop at midnight on 1 February IST (18:30 UTC on 31 January). The next run skips the probes and disables the workflow. Extra shutdown runs on 1 February cover scheduler delays. The app remains deployed. GitHub can delay or skip scheduled jobs, so detection time and continuous availability are not guaranteed. Choose **Run workflow** on the Actions page for an immediate check during the window.
 
 ### Render
 

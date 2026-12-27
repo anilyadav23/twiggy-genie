@@ -2,6 +2,17 @@
 
 Twiggy is a simulated ordering service for six cities. One Node.js process serves the React build, Express API, Genie agent and Streamable HTTP MCP endpoint. PostgreSQL 17 stores the catalogue, identities, carts, quotes and orders. Keeping one commerce implementation means a request through Genie and one through an external client reach the same validation and transaction code.
 
+## Architecture trade-offs
+
+| Decision | Benefit | Cost and mitigation |
+| --- | --- | --- |
+| Keep commerce, MCP and Genie in one TypeScript deployment | The app and external clients share input schemas, pricing, dietary checks and checkout transactions. | The modules deploy together and share failures. [MCP tests](test/mcp.test.ts) verify the public contract independently from the UI. |
+| Use linked SDK transports on Vercel and Streamable HTTP for external clients | Genie uses the tool server with the authenticated user inside a single function invocation. External clients can reach the standard endpoint. | A successful internal call cannot verify public routing or bearer handling. [The deployed smoke test](scripts/smoke.mjs) also connects through the public endpoint. |
+| Let Gemini interpret requests while application code controls cart writes and approval | Natural language can guide a search without giving the model authority to approve a charge. A local planner handles provider downtime. | Model calls add latency and can change between runs. Local parsing handles fewer phrasings. [Paired evaluations](eval/comparison.md) expose fallback cases and withhold incomplete model scores. |
+| Store versioned quotes, session state and rate windows in PostgreSQL | Approval, dietary context and limits work across function instances. A transaction prevents two checkouts from consuming one quote. | Extra reads and writes add latency. Short leases and transactions keep connections available during model requests. Users must review a new quote after an edit. |
+| Stream chat and tracking over SSE and advance simulated orders from timestamps | One-way updates work over HTTP and order status can catch up after a cold start. | Streams can disconnect. Reopening the order reads its current state. On Vercel, stored status may lag until the next read. |
+| Use city coordinates for weather and a distance estimate for travel | Recommendations can use local conditions without sending a street address to a weather service. | City forecasts and straight-line distance miss neighborhood conditions and traffic. Time-based suggestions still work when weather is unavailable. |
+
 ## Request paths
 
 ```mermaid
@@ -78,6 +89,31 @@ The host owns a single cart and all checkout authority. [Group routes](src/comme
 - The [invitation page](web/group.tsx) reads `#join=…` from the URL fragment and sends the invite in the JSON body of rate-limited `POST /api/group/view` and `POST /api/group/add` calls. The response exposes the restaurant, eligible menu, cart lines, total, version and expiry. Treat the link as private. Anyone who receives it can contribute until it closes.
 - Each operation rechecks the digest and expiry under the host account lock. Additions require a matching version and one permitted dish from the current restaurant. The host's profile and cart limits apply, plus any supplied guest preferences and the guest's saved diet and allergens when authenticated. Guest preferences do not change other people's choices.
 - A guest edit increments the version and invalidates checkout. The host UI polls every four seconds while sharing and hides obsolete approvals. The server rejects stale versions even before the next poll. Emptying the cart and checking out revoke access inside the cart transaction. [Integration tests](test/group.test.ts) cover racing edits, revoked links, stale previews and dietary constraints.
+
+## Data model
+
+The [Prisma schema](prisma/schema.prisma) and [migrations](prisma/migrations) define the constraints. The diagram shows the main ownership and catalogue relationships.
+
+```mermaid
+erDiagram
+    User ||--o{ Session : authenticates
+    User ||--|| Cart : owns
+    User ||--o{ Order : places
+    Restaurant ||--o{ Dish : offers
+    Restaurant |o--o{ Cart : supplies
+    Cart ||--o{ CartItem : contains
+    Dish ||--o{ CartItem : selected
+    Cart ||--o{ Confirmation : quotes
+    Confirmation ||--o| Order : authorizes
+    Restaurant ||--o{ Order : fulfills
+    Order ||--|{ OrderItem : records
+    Dish ||--o{ OrderItem : references
+```
+
+- **User and Session.** The user holds the address, diet, exclusions, budget and profile version. Each login has its own token digest, expiry and temporary conversation state.
+- **Cart and CartItem.** An empty cart has no restaurant. Composite foreign keys keep every item at the selected restaurant. Group invitations use an expiring digest on the host cart. Guests can add eligible items but cannot approve an order.
+- **Confirmation and Order.** Each quote binds the user, cart and profile versions, amount, expiry and a digest of the quote. An order can consume that quote once. Order items preserve the purchased names, unit prices and quantities. Historical suggestions use delivered orders.
+- **RequestWindow.** This separate table stores a hashed scope and network key, a counter and an expiry. Its lifecycle is independent of a user session.
 
 ## Data integrity and checkout
 

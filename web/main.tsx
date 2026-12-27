@@ -127,7 +127,8 @@ function App() {
   useEffect(() => {
     void start();
     const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") show(getToken() ? null : "login");
+      if (e.key === "Escape")
+        show((current) => (current && !getToken() ? "login" : null));
     };
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
@@ -274,7 +275,11 @@ function App() {
           <span className="genieLabel">
             <Sparkles fill="currentColor" size={17} /> Genie
           </span>
-          <button className="location" onClick={() => show("profile")}>
+          <button
+            className="location"
+            disabled={!profile}
+            onClick={() => show("profile")}
+          >
             <MapPin size={18} />
             {active.city}
             <ChevronDown size={15} />
@@ -296,6 +301,7 @@ function App() {
             className="profile"
             title="Account and preferences"
             aria-label="Account and preferences"
+            disabled={!profile}
             onClick={() => show("profile")}
           >
             <UserRound size={19} />
@@ -303,6 +309,7 @@ function App() {
           <button
             className="mobile mobileCart"
             aria-label="View cart"
+            disabled={!profile}
             onClick={() => show("cart")}
           >
             <ShoppingBag size={20} />
@@ -346,7 +353,7 @@ function App() {
             )}
             <div className="thread" ref={scroll}>
               {!entries.length ? (
-                <Welcome send={text} />
+                <Welcome send={text} disabled={!profile} />
               ) : (
                 <div className="messages" aria-live="polite">
                   {entries.map((e, i) => (
@@ -409,7 +416,7 @@ function App() {
             }}
             panel={show}
             profile={active}
-            busy={busy}
+            busy={busy || !profile}
             close={() => show(null)}
           />
         </aside>

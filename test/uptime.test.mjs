@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { check, cutoff, report } from "../scripts/uptime.mjs";
 
 const page =
@@ -98,9 +99,41 @@ test("unexpected HTML, redirects, timeouts and invalid health responses count as
   }
 });
 
-test("the 25-day deadline stops requests and alerts even on a later scheduled run", async () => {
+test("monitoring covers late January through India's final minute and a shutdown run", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/uptime.yml", import.meta.url),
+    "utf8",
+  );
+  assert.ok(workflow.includes('cron: "11,26,41,56 * * 1 *"'));
+  assert.ok(workflow.includes('cron: "11 0,6,12 1 2 *"'));
+  for (const date of [
+    "2027-01-22T00:00:00+05:30",
+    "2027-01-31T23:56:00+05:30",
+    "2027-01-31T23:59:59+05:30",
+  ]) {
+    const result = await check(healthy, assert.fail, () => Date.parse(date));
+    assert.equal(result.expired, false);
+    assert.deepEqual(result.failures, []);
+  }
+});
+
+test("a check crossing midnight IST expires before it can trigger an incident", async () => {
+  let timestamp = cutoff - 100;
+  const result = await check(
+    () => {
+      timestamp = cutoff;
+      return new Response("", { status: 503 });
+    },
+    assert.fail,
+    () => timestamp,
+  );
+  assert.deepEqual(result, { expired: true });
+  await report(result, assert.fail);
+});
+
+test("the February 1 IST deadline stops requests and alerts even on a later scheduled run", async () => {
   const never = () => assert.fail("Unexpected request after expiry");
-  assert.equal(cutoff - Date.parse("2026-12-27T05:02:48Z"), 25 * 86400000);
+  assert.equal(cutoff, Date.parse("2027-01-31T18:30:00Z"));
   const result = await check(never, never, () => cutoff);
   assert.equal(result.expired, true);
   await report(result, never);
