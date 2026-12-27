@@ -53,7 +53,13 @@ Genie requests current conditions from [Open-Meteo](https://open-meteo.com/) and
 
 ### Voice and Hinglish
 
-Pick **English** or **Hinglish** below the composer, then tap the microphone. Review the transcript, especially prices and exclusions, before sending it. Genie can read back the reply after dictation. Use the speaker on a reply to play or stop it. Spoken previews omit the delivery address. Speech support and pronunciation depend on your browser and device. Your browser may use an external speech service. Typing works without microphone permission.
+1. Pick **English** or **Hinglish**, tap the microphone and allow access if prompted. Start speaking when **Listening** appears. Try “Order two masala dosas under 500 rupees without peanuts.”
+2. Tap **Transcribe with Gemini** when you finish. This sends the clip through Twiggy to Gemini and uses API quota. Recording stops automatically at 20 seconds and still waits for your choice. Tap **×** to discard before uploading.
+3. Review the editable draft, especially quantities, prices and exclusions. Tap **Send** to ask Genie. Transcribing alone leaves your cart and orders unchanged.
+
+Gemini voice uses the same server key as the planner. Twiggy keeps recordings in memory only. If the key or recording support is missing, Genie tries browser dictation, which may use an external speech service. If the microphone picks up silence, check the selected input device and mute switch. Typing always works without microphone access.
+
+Genie can read back the reply after dictation. Use the speaker on a reply to play or stop it. Spoken previews omit the delivery address. Playback and pronunciation depend on your browser and device.
 
 Try “Masala dosa dikhao”, then “pehla wala” and “isko do kar do” if the budget allows. “Abhi nahi” declines the preview. “Cart review karo” asks for a fresh one. Send “haan” or “हाँ” only when ready to order. The local parser handles common Roman Hindi and Devanagari phrases, including “Mujhe 300 rupaye se kam mein kuch teekha veg chahiye 30 minute mein bina moongfali”. It has a limited vocabulary, and some replies are in English.
 
@@ -73,7 +79,8 @@ Gemini can propose a typed `plan_meal` call. The server validates its arguments,
 
 ### Chat, cart and approval
 
-- Authenticated `POST /api/genie/chat` accepts a [typed turn](src/genie/protocol.ts) and streams server-sent events for tool activity, suggestions, cart changes, previews, order updates and reply text. The agent asks one question for ambiguous requests. The microphone fills the composer where browser speech recognition is supported.
+- Authenticated `POST /api/genie/chat` accepts a [typed turn](src/genie/protocol.ts) and streams server-sent events for tool activity, suggestions, cart changes, previews, order updates and reply text. The agent asks one question for ambiguous requests.
+- Authenticated `POST /api/genie/transcribe?lang=en-IN` or `?lang=hi-IN` takes [16 kHz mono PCM WAV](src/genie/wave.ts) as `audio/wav` and returns `{"transcript":"…"}`. The chat client checks `voiceTranscription` in `GET /api/genie/state` before recording.
 - The browser shows the restaurant, quantities, total, address and ETA before asking for approval. A separate “yes” or button click returns a one-use nonce for that preview. Any intervening turn invalidates it. Totals above ₹2,000 need another approval with a new nonce. MCP confirmation and challenge IDs stay on the server.
 - `GET /api/genie/state` reads the cart through MCP and the last ten order summaries from PostgreSQL. The cart also refreshes on focus and every 15 seconds while visible, or every four seconds while sharing. `GET /api/genie/orders/:id/stream` checks `track_order` every two seconds and streams status through delivery or cancellation.
 - Suggestions and pending approvals live in memory per session for up to 30 idle minutes, subject to earlier session and quote expiry. A server restart requires a fresh preview. Run a single server instance until this state moves to shared storage.

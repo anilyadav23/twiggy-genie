@@ -7,6 +7,7 @@ import { withTools } from "./bridge.js";
 import { readContext } from "./suggestions.js";
 import { turnInput, type Emit } from "./protocol.js";
 import { command } from "./hinglish.js";
+import { transcriptionRoutes } from "./transcription.js";
 
 function stream(res: Response): Emit {
   res.set({
@@ -22,6 +23,7 @@ function stream(res: Response): Emit {
 }
 export function genieRoutes(db: PrismaClient) {
   const router = Router();
+  router.use(transcriptionRoutes());
   const sessions = new Map<
     string,
     { state: Conversation; busy: boolean; until: number }
@@ -70,6 +72,7 @@ export function genieRoutes(db: PrismaClient) {
       cart,
       orders,
       mode: process.env.GEMINI_API_KEY ? "gemini" : "local",
+      voiceTranscription: !!process.env.GEMINI_API_KEY,
     });
   });
   router.post("/reset", (_req, res) => {

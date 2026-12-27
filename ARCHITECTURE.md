@@ -48,7 +48,11 @@ For personal picks, an exact dish earns three points per past delivery up to six
 
 ## Voice and Hinglish
 
-The browser requests dictation on a user gesture with `en-IN` or `hi-IN`. The user can edit the transcript before sending the same text turn used by the keyboard. Twiggy receives text only. Browser speech services may process audio remotely. [Spoken replies](web/voice.ts) select dish names, prices, quantities, ETA and reply text, omitting the address and replacing stale previews with a reminder to review the cart.
+[Voice input](web/dictation.ts) starts on a microphone tap. With Gemini configured, the browser records up to 20 seconds locally. The timer stops the microphone without submitting anything. Only **Transcribe with Gemini** triggers decoding, resampling and upload. Discarding releases the microphone and keeps any existing draft. Switching tabs cancels the active session. A cancellation after upload cannot retract audio already sent.
+
+The authenticated [transcription route](src/genie/transcription.ts) accepts `en-IN` or `hi-IN` and a maximum of 640,044 bytes of [16 kHz mono PCM WAV](src/genie/wave.ts). It limits requests to 12 per IP per minute, rejects invalid headers, short clips and near-silence, then requests a structured transcript from Gemini with `store: false` and an 18-second timeout. The request excludes commerce tools, profile, cart and chat history. Twiggy does not persist the audio. Gemini processing uses the configured provider account and quota.
+
+Browser dictation is the fallback and may process audio remotely. Both paths produce an editable draft. Only sending that text enters the normal chat and confirmation flow. [Spoken replies](web/voice.ts) select dish names, prices, quantities, ETA and reply text, omitting the address and replacing stale previews with a reminder to review the cart.
 
 [Language rules](src/genie/hinglish.ts) map common Hindi words, Devanagari digits, exclusions and multi-turn edits to the existing planner. Consent follows a separate list of complete phrases. A question such as “haan?” cannot approve a preview. An affirmative still needs the matching one-use nonce, a current quote and any second approval required by the total.
 

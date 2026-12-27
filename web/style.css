@@ -340,9 +340,48 @@ textarea::placeholder {
 .mic:hover {
   background: var(--tint);
 }
-.recording {
-  color: #b04c40;
-  background: #fde9df;
+.dictating {
+  flex-wrap: wrap;
+}
+.dictating .mic {
+  flex-shrink: 0;
+}
+.voiceStatus {
+  flex: 1 1 145px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.voiceStatus span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.voiceStatus i {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  background: #c44336;
+  border-radius: 50%;
+}
+.voiceStatus time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #526e64;
+}
+.convertVoice {
+  color: white;
+  background: var(--dark);
+  padding: 10px 14px;
+  border-radius: 24px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.convertVoice:hover {
+  background: #105747;
 }
 .send {
   width: 45px;
@@ -399,6 +438,13 @@ footer small svg {
   background: var(--tint);
 }
 @media (max-width: 470px) {
+  .dictating .voiceStatus {
+    flex-basis: calc(100% - 45px);
+  }
+  .dictating .convertVoice {
+    order: 1;
+    width: 100%;
+  }
   .voiceHelp label {
     border: 0;
     padding: 0;

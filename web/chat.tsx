@@ -19,8 +19,18 @@ import {
   Thermometer,
   Clock,
   Sparkles,
+  X,
 } from "lucide-react";
-import type { Entry } from "./api";
+import { transcribe, type Entry } from "./api";
+import {
+  browserDictation,
+  browserRecognizer,
+  canRecord,
+  micError,
+  prepareClip,
+  recordClip,
+} from "./dictation";
+import { maxSeconds } from "../src/genie/wave";
 import type { Send } from "./panels";
 import type { Order } from "../src/genie/protocol";
 
@@ -321,20 +331,17 @@ export function Message({
     </article>
   );
 }
-type Speech = {
-  lang: string;
-  abort: () => void;
-  start: () => void;
-  stop: () => void;
-  onresult: (e: { results: { transcript: string }[][] }) => void;
-  onerror: () => void;
-  onend: () => void;
-};
-type SpeechWindow = {
-  webkitSpeechRecognition?: new () => Speech;
-  SpeechRecognition?: new () => Speech;
+type VoicePhase =
+  "idle" | "requesting" | "recording" | "ready" | "browser" | "transcribing";
+type VoiceSession = {
+  controller: AbortController;
+  stop?: () => void;
+  clip?: Promise<Blob>;
+  processing?: boolean;
 };
 export function Composer({
+  canTranscribe,
+  interruptVoice,
   lang,
   language,
   voiceError,
@@ -343,6 +350,8 @@ export function Composer({
   busy,
 }: {
   submit: (s: string, spoken: boolean) => void;
+  canTranscribe: boolean;
+  interruptVoice: boolean;
   lang: string;
   language: (s: string) => void;
   voiceError: string;
@@ -351,121 +360,264 @@ export function Composer({
 }) {
   const [value, setValue] = useState("");
   const [hint, setHint] = useState("");
-  const [recording, setRecording] = useState(false);
-  const speech = useRef<Speech | null>(null);
+  const [phase, setPhase] = useState<VoicePhase>("idle");
+  const [seconds, setSeconds] = useState(0);
+  const [interim, setInterim] = useState("");
+  const [offerBrowser, setOfferBrowser] = useState(false);
+  const session = useRef<VoiceSession | null>(null);
+  const active = phase !== "idle";
   const dictated = useRef(false);
-  useEffect(
-    () => () => {
-      speech.current?.abort();
-    },
-    [],
-  );
-  function voice() {
-    if (recording) {
-      speech.current?.stop();
+
+  function cancel() {
+    session.current?.controller.abort();
+    session.current = null;
+    setPhase("idle");
+    setInterim("");
+    setSeconds(0);
+  }
+  useEffect(() => {
+    if (busy || interruptVoice) cancel();
+  }, [busy, interruptVoice]);
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden) cancel();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") cancel();
+    };
+    document.addEventListener("visibilitychange", hide);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("pagehide", cancel);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("pagehide", cancel);
+      session.current?.controller.abort();
+    };
+  }, []);
+  useEffect(() => {
+    if (phase !== "recording") return;
+    const timer = setInterval(
+      () => setSeconds((s) => Math.min(maxSeconds, s + 1)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [phase]);
+
+  function received(s: VoiceSession, text: string) {
+    if (s.controller.signal.aborted) return;
+    cancel();
+    const draft = [value.trimEnd(), text].filter(Boolean).join(" ");
+    if (draft.length > 800) {
+      setHint(
+        "That would exceed 800 characters. Shorten your draft and try again.",
+      );
       return;
     }
-    const w = window as SpeechWindow;
+    setValue(draft);
+    dictated.current = true;
+    setHint("Check what I heard, then send. I’ll read the reply aloud.");
+  }
+  function failed(s: VoiceSession, error: unknown) {
+    if (s.controller.signal.aborted) return;
+    cancel();
+    setOfferBrowser(!!s.clip && !!browserRecognizer());
+    if (error instanceof DOMException) {
+      setHint(
+        error.name === "TimeoutError"
+          ? "Transcription timed out. Try a shorter recording."
+          : micError(error.name),
+      );
+    } else {
+      setHint(error instanceof Error ? error.message : micError("unknown"));
+    }
+  }
+  async function voice(browserOnly = false) {
+    if (session.current || busy) return;
     quiet();
-    const Constructor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
-    if (!Constructor) {
-      setHint(
-        "Voice input is unavailable in this browser. You can type your request.",
-      );
-      return;
-    }
-    const rec = new Constructor();
-    rec.lang = lang;
-    speech.current = rec;
-    rec.onresult = (e) => {
-      const transcript = e.results[0]?.[0]?.transcript?.trim();
-      if (!transcript || speech.current !== rec) return;
-      setValue(transcript);
-      dictated.current = true;
-      setHint("Check what I heard, then send. I’ll read the reply aloud.");
-    };
-    rec.onerror = () =>
-      setHint(
-        "Couldn’t hear you. Check your microphone permissions or type instead.",
-      );
-    rec.onend = () => {
-      if (speech.current === rec) {
-        speech.current = null;
-        setRecording(false);
-      }
-    };
+    setHint("");
+    setOfferBrowser(false);
+    const s: VoiceSession = { controller: new AbortController() };
+    session.current = s;
+    const signal = s.controller.signal;
+    setPhase("requesting");
     try {
-      rec.start();
-      setRecording(true);
-      setHint("");
-    } catch {
-      setHint("Microphone unavailable. Please type instead.");
+      if (canTranscribe && !browserOnly && canRecord()) {
+        s.clip = recordClip(signal, (stop) => {
+          s.stop = stop;
+          setPhase("recording");
+        });
+        await s.clip;
+        if (!signal.aborted && !s.processing) setPhase("ready");
+      } else {
+        const text = await browserDictation(
+          lang,
+          signal,
+          (stop) => {
+            s.stop = stop;
+            setPhase("browser");
+          },
+          setInterim,
+        );
+        received(s, text);
+      }
+    } catch (error) {
+      failed(s, error);
+    }
+  }
+  // The only path that uploads a recording is this explicit button action.
+  async function convert() {
+    const s = session.current;
+    if (!s?.clip || s.processing) return;
+    s.processing = true;
+    const signal = s.controller.signal;
+    setPhase("transcribing");
+    try {
+      s.stop?.();
+      const clip = await s.clip;
+      signal.throwIfAborted();
+      const wave = await prepareClip(clip);
+      signal.throwIfAborted();
+      const text = await transcribe(
+        wave,
+        lang,
+        AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+      );
+      received(s, text);
+    } catch (error) {
+      failed(s, error);
     }
   }
   function send(e: FormEvent) {
     e.preventDefault();
-    if (!value.trim() || busy || recording) return;
+    if (!value.trim() || busy || session.current) return;
     submit(value.trim(), dictated.current);
     dictated.current = false;
     setValue("");
     setHint("");
+    setOfferBrowser(false);
   }
   return (
     <footer>
-      <form className="composer" onSubmit={send}>
-        <textarea
-          rows={1}
-          maxLength={800}
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            if (!e.target.value) dictated.current = false;
-            setHint("");
-          }}
-          aria-label="Message Genie"
-          placeholder={
-            recording
-              ? "Listening…"
-              : lang === "hi-IN"
-                ? "Kuch teekha dikhao, ₹300 ke andar…"
-                : "Ask Genie in English or Hinglish…"
-          }
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)
-              send(e);
-          }}
-        />
-        <button
-          type="button"
-          className={"mic " + (recording ? "recording" : "")}
-          onClick={voice}
-          disabled={busy}
-          aria-label={recording ? "Stop listening" : "Voice input"}
-        >
-          <Mic size={21} />
-        </button>
-        <button
-          className="send"
-          disabled={busy || recording || !value.trim()}
-          aria-label="Send message"
-        >
-          {busy ? (
-            <LoaderCircle className="animate-spin" />
-          ) : (
-            <ArrowUp size={23} strokeWidth={2.5} />
-          )}
-        </button>
+      <form
+        className={active ? "composer dictating" : "composer"}
+        onSubmit={send}
+      >
+        {active ? (
+          <>
+            <div className="voiceStatus" role="status">
+              {phase === "requesting" && "Waiting for microphone…"}
+              {phase === "recording" && (
+                <>
+                  <i />
+                  Listening{" "}
+                  <time aria-live="off">
+                    {seconds}s / {maxSeconds}s
+                  </time>
+                </>
+              )}
+              {phase === "ready" && "Clip ready"}
+              {phase === "browser" && (
+                <>
+                  <i />
+                  <span>{interim || "Listening…"}</span>
+                </>
+              )}
+              {phase === "transcribing" && (
+                <>
+                  <LoaderCircle size={18} className="animate-spin" />
+                  Transcribing…
+                </>
+              )}
+            </div>
+            {(phase === "recording" || phase === "ready") && (
+              <button type="button" className="convertVoice" onClick={convert}>
+                Transcribe with Gemini
+              </button>
+            )}
+            {phase === "browser" && (
+              <button
+                type="button"
+                className="convertVoice"
+                onClick={() => session.current?.stop?.()}
+              >
+                Stop listening
+              </button>
+            )}
+            <button
+              type="button"
+              className="mic"
+              aria-label={
+                phase === "transcribing"
+                  ? "Cancel transcription"
+                  : "Discard recording"
+              }
+              onClick={cancel}
+            >
+              <X size={21} />
+            </button>
+          </>
+        ) : (
+          <>
+            <textarea
+              rows={1}
+              maxLength={800}
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                if (!e.target.value) dictated.current = false;
+                setHint("");
+                setOfferBrowser(false);
+              }}
+              aria-label="Message Genie"
+              placeholder={
+                lang === "hi-IN"
+                  ? "Kuch teekha dikhao, ₹300 ke andar…"
+                  : "Ask Genie in English or Hinglish…"
+              }
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                )
+                  send(e);
+              }}
+            />
+            <button
+              type="button"
+              className="mic"
+              onClick={() => voice()}
+              disabled={busy}
+              aria-label="Voice input"
+            >
+              <Mic size={21} />
+            </button>
+            <button
+              className="send"
+              disabled={busy || !value.trim()}
+              aria-label="Send message"
+            >
+              {busy ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <ArrowUp size={23} strokeWidth={2.5} />
+              )}
+            </button>
+          </>
+        )}
       </form>
       <small className="voiceHelp">
         <label>
           <Languages size={15} />
           <select
-            disabled={recording}
+            disabled={active}
             aria-label="Speech language"
             value={lang}
             onChange={(e) => {
               language(e.target.value);
               setHint("");
+              setOfferBrowser(false);
             }}
           >
             <option value="en-IN">English</option>
@@ -474,12 +626,27 @@ export function Composer({
         </label>
         <span role="status">
           <ShieldCheck size={14} />
-          {voiceError ||
-            hint ||
-            (lang === "hi-IN"
-              ? "Order se pehle Genie aapse poochega."
-              : "Genie always asks before placing an order.")}
+          {phase === "recording" || phase === "ready"
+            ? "Transcribe sends this clip to Gemini. Choose × to discard."
+            : phase === "browser"
+              ? "Using browser dictation. Review the text before sending."
+              : phase === "transcribing"
+                ? "Gemini is converting your recording into an editable draft."
+                : voiceError ||
+                  hint ||
+                  (lang === "hi-IN"
+                    ? "Order se pehle Genie aapse poochega."
+                    : "Genie always asks before placing an order.")}
         </span>
+        {offerBrowser && !busy && (
+          <button
+            type="button"
+            className="underline"
+            onClick={() => voice(true)}
+          >
+            Use browser dictation
+          </button>
+        )}
       </small>
     </footer>
   );

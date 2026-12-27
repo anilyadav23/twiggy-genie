@@ -34,6 +34,7 @@ function App() {
   const [busy, loading] = useState(false);
   const [notice, warn] = useState("");
   const [mode, modeSet] = useState("");
+  const [canTranscribe, allowTranscription] = useState(false);
   const [cart, setCart] = useState<Cart>();
   const [groupUntil, sharing] = useState<string | null>(null);
   const [orders, history] = useState<Snapshot["orders"]>([]);
@@ -99,6 +100,7 @@ function App() {
     sharing(state.groupUntil);
     history(state.orders);
     modeSet((m) => m || state.mode);
+    allowTranscription(state.voiceTranscription);
   }
   async function start() {
     try {
@@ -370,6 +372,8 @@ function App() {
               </p>
             )}
             <Composer
+              canTranscribe={canTranscribe}
+              interruptVoice={!!panel || !!playing}
               lang={lang}
               language={(v) => {
                 quiet();

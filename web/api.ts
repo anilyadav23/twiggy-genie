@@ -27,6 +27,7 @@ export type Snapshot = {
   cart: Cart;
   orders: Past[];
   mode: string;
+  voiceTranscription: boolean;
   groupUntil: string | null;
 };
 export type Entry = {
@@ -76,13 +77,16 @@ export const setToken = (token: string) =>
   sessionStorage.setItem("twiggy-token", token);
 async function fetchApi(path: string, body?: object, signal?: AbortSignal) {
   const token = getToken();
+  const audio = body instanceof Blob;
   const response = await fetch("/api/" + path, {
     method: body ? (path === "profile" ? "PATCH" : "POST") : "GET",
     headers: {
       ...(token ? { Authorization: "Bearer " + token } : {}),
-      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(body
+        ? { "Content-Type": audio ? body.type : "application/json" }
+        : {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: audio ? body : body ? JSON.stringify(body) : undefined,
     signal,
   });
   if (!response.ok) {
@@ -102,6 +106,21 @@ async function fetchApi(path: string, body?: object, signal?: AbortSignal) {
     );
   }
   return response;
+}
+export async function transcribe(
+  audio: Blob,
+  lang: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const res = await fetchApi(
+    "genie/transcribe?lang=" + encodeURIComponent(lang),
+    audio,
+    signal,
+  );
+  const data = await res.json();
+  if (typeof data.transcript !== "string" || !data.transcript.trim())
+    throw Error("No clear speech detected. Please try again.");
+  return data.transcript.trim();
 }
 export async function api<T>(path: string, body?: object): Promise<T> {
   const res = await fetchApi(path, body);
