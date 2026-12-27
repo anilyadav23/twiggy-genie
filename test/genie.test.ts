@@ -69,6 +69,8 @@ test("Hindi dictation and Roman Hinglish extract the same cap, exclusions, spice
     ["dairy", "peanut"],
   );
   assert.equal(command("order mat karo"), "no");
+  assert.equal(command("Haan, place kar do."), "yes");
+  assert.equal(command("हाँ, ऑर्डर प्लेस कर दो।"), "yes");
   for (const phrase of ["haan?", "yes?", "हाँ?", "ha", "haan lekin ruko"]) {
     assert.notEqual(command(phrase), "yes");
   }
@@ -111,6 +113,63 @@ test("Hinglish choice, quantity, refusal and separate Hindi approval use the nor
   });
   assert.ok(confirmed.order);
   assert.match(confirmed.text, /ho gaya/);
+});
+test("Hinglish reads totals, ETA and confirmation state without private address or stale prompts", async () => {
+  const { token } = await evalUser("veg");
+  const result = await chat(
+    token,
+    "Ek teekha veg dosa order karo, 300 rupaye ke andar, bina moongfali ke.",
+  );
+  assert.ok(result.approval);
+  const approval = { ...result.approval, address: "private street" };
+  const reply = {
+    id: "preview",
+    question: "",
+    text: result.text,
+    tools: [],
+    approval,
+  };
+  const native = spokenReply(reply, false, "hindi");
+  const roman = spokenReply(reply, false, "roman");
+  assert.ok(native.includes(approval.total + " रुपये"));
+  assert.ok(native.includes(approval.etaMinutes + " मिनट में"));
+  assert.match(native, /क्या मैं ऑर्डर प्लेस कर दूँ/);
+  assert.ok(roman.includes(approval.total + " rupay"));
+  assert.ok(roman.includes(approval.etaMinutes + " minutes mein"));
+  assert.match(roman, /Kya main order place kar doon/);
+  const item = approval.items[0]!;
+  for (const reading of ["hindi", "roman"] as const) {
+    const spoken = spokenReply(reply, false, reading);
+    assert.ok(spoken.includes(item.quantity + " " + item.dish.name));
+    assert.ok(spoken.includes(approval.restaurant));
+    assert.doesNotMatch(spoken, /private street/);
+    const stale = spokenReply(reply, true, reading);
+    assert.doesNotMatch(stale, /private street|place|प्लेस|\d/);
+    const large = spokenReply(
+      {
+        ...reply,
+        approval: { ...approval, total: 2500, extra: true, etaMinutes: null },
+      },
+      false,
+      reading,
+    );
+    assert.match(large, /2500/);
+    assert.match(large, /dobara|दोबारा/);
+    assert.doesNotMatch(large, /null|minutes|मिनट/);
+    const offers = spokenReply(
+      {
+        ...reply,
+        approval: undefined,
+        offers: [{ dish: item.dish, restaurant: approval.restaurant }],
+        quantity: 2,
+      },
+      false,
+      reading,
+    );
+    assert.ok(offers.includes(String(item.dish.price * 2)));
+    assert.match(offers, /Add|ऐड/);
+    assert.doesNotMatch(offers, /place kar doon/);
+  }
 });
 test("chat streams the brief, rechecks budget and requires a fresh approval after edits", async () => {
   const { token, user } = await evalUser("veg");
@@ -188,19 +247,75 @@ test("Genie supports one clarifying question, choosing, swapping and removal", a
   await chat(token, "clear my cart");
   assert.equal((await request("/api/cart", 200, undefined, token)).total, 0);
 });
+test("spoken checkout phrases require the current preview and cannot be replayed", async () => {
+  const { token, user } = await evalUser("veg");
+  const phrase = "Yes, place it.";
+  const missing = await chat(token, phrase);
+  assert.match(missing.text, /preview/);
+  assert.deepEqual(missing.tools, []);
+  const initial = await chat(token, "order a spicy veg dosa under 300 rupees");
+  assert.ok(initial.approval, initial.error ?? initial.text);
+  const approve = (message: string, nonce?: string) =>
+    chat(token, { kind: "text", message, nonce });
+  const missingNonce = await approve(phrase);
+  assert.deepEqual(missingNonce.tools, []);
+  const preview = async () =>
+    (await chat(token, { kind: "preview" })).approval!;
+  await preview();
+  const old = await approve(phrase, initial.approval.nonce);
+  assert.deepEqual(old.tools, []);
+  for (const question of [
+    "Yes, place it?",
+    "yes, place it only if it's cheaper",
+    "Yes, place it. Wait!",
+    "Haan, place kar do?",
+    "haan lekin ruko",
+  ]) {
+    const ambiguous = await approve(question, (await preview()).nonce);
+    assert.deepEqual(ambiguous.tools, [], question);
+    assert.equal(ambiguous.order, undefined);
+  }
+  assert.equal(await db.order.count({ where: { userId: user.id } }), 0);
+  const fresh = await preview();
+  const placed = await approve(phrase, fresh.nonce);
+  assert.ok(placed.order);
+  assert.equal(placed.order.total, fresh.total);
+  const receipt = {
+    id: "receipt",
+    question: phrase,
+    text: placed.text,
+    tools: [],
+    order: placed.order,
+  };
+  assert.match(spokenReply(receipt, false, "roman"), /order place ho gaya/);
+  assert.match(spokenReply(receipt, false, "hindi"), /ऑर्डर प्लेस हो गया/);
+  assert.deepEqual(placed.tools, ["place_order", "track_order", "view_cart"]);
+  assert.deepEqual((await approve(phrase, fresh.nonce)).tools, []);
+  assert.equal(await db.order.count({ where: { userId: user.id } }), 1);
+});
 test("approval cannot cross sessions and expensive orders need two separate turns", async () => {
   const { token } = await evalUser("veg");
   const other = await evalUser("veg");
   await request("/api/profile", 200, { budget: 5000 }, token, "PATCH");
   const { approval } = await chat(token, "order 10 masala dosas");
   assert.ok(approval && approval.total > 2000);
-  const yes = { kind: "text" as const, message: "yes", nonce: approval.nonce };
+  const yes = {
+    kind: "text" as const,
+    message: "Yes, place it.",
+    nonce: approval.nonce,
+  };
   assert.equal((await chat(other.token, yes)).order, undefined);
   const second = await chat(token, yes);
   assert.ok(second.approval?.extra);
   assert.notEqual(approval.nonce, second.approval.nonce);
   assert.ok(
-    (await chat(token, { ...yes, nonce: second.approval.nonce })).order,
+    (
+      await chat(token, {
+        ...yes,
+        message: "Haan, order place kar do!",
+        nonce: second.approval.nonce,
+      })
+    ).order,
   );
 });
 test("memory only recalls delivered dishes in the current account and city, with live prices and restrictions", async () => {

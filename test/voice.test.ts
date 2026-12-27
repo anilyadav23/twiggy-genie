@@ -8,6 +8,33 @@ import {
   sampleRate,
 } from "../src/genie/wave.js";
 import { browserDictation, micError, recordClip } from "../web/dictation.js";
+import { selectVoice, spokenReply } from "../web/voice.js";
+
+test("voice selection uses local Hindi, then Indian English, with pronounceable text when voices are missing", () => {
+  const english = { lang: "en-US", localService: true };
+  const indian = { lang: "en_IN", localService: true };
+  const hindi = { lang: "hi_IN", localService: true };
+  const remote = { lang: "hi-IN", localService: false };
+  const voices = [english, indian, remote, hindi];
+  const native = selectVoice(voices, "hi-IN");
+  assert.equal(native.voice, hindi);
+  assert.equal(native.lang, "hi-IN");
+  assert.equal(native.reading, "hindi");
+  const fallback = selectVoice([english, indian], "hi-IN");
+  assert.equal(fallback.voice, indian);
+  assert.equal(fallback.reading, "roman");
+  assert.equal(selectVoice([], "hi-IN").reading, "roman");
+  assert.equal(selectVoice(voices, "en-IN").reading, "english");
+  const cart = {
+    id: "cart",
+    question: "",
+    tools: [],
+    text: "Your cart totals ₹272.",
+  };
+  assert.match(spokenReply(cart, false, native.reading), /272 रुपये/);
+  assert.match(spokenReply(cart, false, fallback.reading), /272 rupay/);
+  assert.equal(spokenReply(cart), cart.text);
+});
 
 const sample = encodeWave(new Float32Array(sampleRate).fill(0.1));
 const silent = encodeWave(new Float32Array(sampleRate));

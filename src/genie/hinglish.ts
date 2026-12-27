@@ -68,6 +68,7 @@ const words: Record<string, string> = {
   कार्ट: "cart",
   ऑर्डर: "order",
   आर्डर: "order",
+  प्लेस: "place",
   करो: "karo",
   कर: "kar",
   मंगाओ: "mangwao",
@@ -127,7 +128,7 @@ export function command(text: string) {
     .replace(/[!.]+$/g, "")
     .trim();
   if (
-    /^(ji )?(haan|han)( ji| please|,? (order |confirm )?kar (do|dijiye))?$/.test(
+    /^(ji )?(haan|han)( ji| please|,? (order |confirm |place |order place )?kar (do|dijiye))?$/.test(
       s,
     )
   )

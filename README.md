@@ -59,9 +59,9 @@ Genie requests current conditions from [Open-Meteo](https://open-meteo.com/) and
 
 Gemini voice uses the same server key as the planner. Twiggy keeps recordings in memory only. If the key or recording support is missing, Genie tries browser dictation, which may use an external speech service. If the microphone picks up silence, check the selected input device and mute switch. Typing always works without microphone access.
 
-Genie can read back the reply after dictation. Use the speaker on a reply to play or stop it. Spoken previews omit the delivery address. Playback and pronunciation depend on your browser and device.
+Genie reads the reply after you send a dictated message. Use the speaker on a reply to play or stop it. In **Hinglish**, previews include the restaurant, items, amount, delivery time and confirmation question. Genie uses Hindi script with a Hindi voice. Otherwise it uses Roman Hindi, preferring an Indian English voice when available. Spoken previews omit the delivery address. Pronunciation depends on your browser and device.
 
-Try “Masala dosa dikhao”, then “pehla wala” and “isko do kar do” if the budget allows. “Abhi nahi” declines the preview. “Cart review karo” asks for a fresh one. Send “haan” or “हाँ” only when ready to order. The local parser handles common Roman Hindi and Devanagari phrases, including “Mujhe 300 rupaye se kam mein kuch teekha veg chahiye 30 minute mein bina moongfali”. It has a limited vocabulary, and some replies are in English.
+Try “Masala dosa dikhao”, then “pehla wala” and “isko do kar do” if the budget allows. “Abhi nahi” declines the preview. “Cart review karo” asks for a fresh one. Send “Yes, place it.”, “Haan, order place kar do” or “हाँ” only when ready to confirm the current preview. Questions and conditional replies cannot approve it. The local parser handles common Roman Hindi and Devanagari phrases, including “Mujhe 300 rupaye se kam mein kuch teekha veg chahiye 30 minute mein bina moongfali”. It has a limited vocabulary, and some replies are in English.
 
 ### Share a group order
 

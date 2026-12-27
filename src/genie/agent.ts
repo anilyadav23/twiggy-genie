@@ -27,8 +27,10 @@ export type Conversation = {
   suggestions?: Suggestions;
   orderId?: string;
 };
+// Only whole utterances count. Keep "yes, place it" distinct from a bare
+// "yes" that can also mean "show alternatives" outside checkout.
 const yes =
-  /^(yes|yes please|confirm|place order|place it|go ahead|haan)[!. ]*$/i;
+  /^(?:yes|yes,? please|confirm|place order|place it|go ahead|haan|yes,? (?:please )?place (?:it|the order|my order|order))$/;
 const names = ["first", "second", "third"];
 const cuisines = new Set([
   "south indian",
@@ -182,6 +184,12 @@ export async function respond(
       "! I’ll keep you updated here."
     );
   }
+  // A question, qualification or correction must not reach the meal planner
+  // as an instruction to add something or approve the current cart.
+  if (pending && /^(?:yes|haan|han|place it|go ahead)\b/.test(message))
+    return hi
+      ? "Order place nahi hua. Cart dobara check kijiye."
+      : "I haven’t placed an order. Review your cart again to confirm.";
   async function status(orderId: string, cancel = false) {
     const order = await call(cancel ? "cancel_order" : "track_order", {
       orderId,

@@ -23,7 +23,7 @@ import { Basket, Modal, type Panel, type Send } from "./panels";
 import { Brand, Welcome } from "./visuals";
 import { Composer, Message } from "./chat";
 import { Guest } from "./group";
-import { speak, spokenReply } from "./voice";
+import { speak } from "./voice";
 import type { Cart, Order } from "../src/genie/protocol";
 import "./style.css";
 
@@ -63,10 +63,13 @@ function App() {
       if (player.current === id) play("");
     };
     speak(
-      spokenReply(
-        entry,
-        !!entry.approval && entry.approval.version !== cart?.version,
-      ),
+      entry.order
+        ? { ...entry, order: live[entry.order.orderId] ?? entry.order }
+        : entry,
+      !!entry.approval &&
+        (entry.id !== entries.at(-1)?.id ||
+          entry.approval.version !== cart?.version ||
+          Date.parse(entry.approval.expiresAt) <= Date.now()),
       lang,
       done,
       () => {
@@ -85,12 +88,11 @@ function App() {
       listen(entries.at(-1)!);
     }
   }, [busy, entries]);
-  useEffect(
-    () => () => {
-      window.speechSynthesis?.cancel();
-    },
-    [],
-  );
+  useEffect(() => {
+    // Ask the browser to load its voice list before the first reply.
+    window.speechSynthesis?.getVoices();
+    return () => window.speechSynthesis?.cancel();
+  }, []);
   const id = () => crypto.randomUUID();
   async function refresh() {
     const version = ++sequence.current;
