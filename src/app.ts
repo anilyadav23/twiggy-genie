@@ -7,6 +7,7 @@ import { CommerceError } from "./commerce/rules.js";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
+import { sharedLimit } from "./rate-store.js";
 import { ZodError } from "zod";
 import { Prisma, type PrismaClient } from "./generated/prisma/client.js";
 import {
@@ -49,6 +50,7 @@ export function createApp(db: PrismaClient) {
   app.use(
     "/api/auth",
     rateLimit({
+      ...sharedLimit(db, "auth"),
       windowMs: 15 * 60 * 1000,
       limit: 20,
       skipSuccessfulRequests: true,
@@ -95,7 +97,12 @@ export function createApp(db: PrismaClient) {
   if (process.env.ENABLE_EVAL_TOKENS !== "false") {
     app.post(
       "/api/eval/token",
-      rateLimit({ windowMs: 60000, limit: 120, legacyHeaders: false }),
+      rateLimit({
+        ...sharedLimit(db, "eval"),
+        windowMs: 60000,
+        limit: 120,
+        legacyHeaders: false,
+      }),
       async (req, res) => {
         const profile = evalProfile.parse(req.body);
         const session = newSession(true);
@@ -155,6 +162,7 @@ export function createApp(db: PrismaClient) {
     privateApi.post(
       "/genie/chat",
       rateLimit({
+        ...sharedLimit(db, "chat"),
         windowMs: 60_000,
         limit: 60,
         standardHeaders: "draft-8",

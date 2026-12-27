@@ -6,6 +6,13 @@ import { respond, explain } from "./agent.js";
 import { beginTurn, resetConversation } from "./session.js";
 import { createMcpServer } from "../mcp/tools.js";
 import { advanceOrders } from "../commerce/orders.js";
+import { tightenCart } from "../commerce/cart.js";
+import { localPlan } from "./planner.js";
+import {
+  ingredientQuestion,
+  mergePreferences,
+  unverifiedDiet,
+} from "./preferences.js";
 import { withTools } from "./bridge.js";
 import { readContext } from "./suggestions.js";
 import { turnInput, type Emit } from "./protocol.js";
@@ -26,7 +33,7 @@ function stream(res: Response): Emit {
 }
 export function genieRoutes(db: PrismaClient) {
   const router = Router();
-  router.use(transcriptionRoutes());
+  router.use(transcriptionRoutes(db));
   const serverless = process.env.VERCEL === "1";
   const localServer = (res: Response) =>
     serverless ? createMcpServer(db, res.locals.session.userId) : undefined;
@@ -85,6 +92,30 @@ export function genieRoutes(db: PrismaClient) {
     }
     const emit = stream(res);
     try {
+      if (input.kind === "text") {
+        const spoken = command(input.message);
+        const explicit = localPlan(spoken);
+        if (unverifiedDiet(spoken, explicit)) {
+          session.state.unverifiedDiet = true;
+          session.state.pending = undefined;
+        }
+        if (
+          !ingredientQuestion(spoken) &&
+          ((explicit.diet && explicit.diet !== "nonveg") ||
+            explicit.allergens?.length)
+        ) {
+          session.state.preferences = mergePreferences(
+            session.state.preferences,
+            explicit,
+          );
+          session.state.pending = undefined;
+          await tightenCart(
+            db,
+            res.locals.session.userId,
+            session.state.preferences,
+          );
+        }
+      }
       if (
         !session.state.orderId &&
         input.kind === "text" &&

@@ -49,6 +49,14 @@ Try “Masala dosa dikhao” → “Which is cheaper?” → “How spicy is it?
 
 Before choosing a dish, try “Under ₹400”, “Less spicy” or “Kuch aur dikhao”. Genie carries forward the search limits and can show more matching dishes. “Make it two” changes the search quantity when you’re browsing. With multiple items in the cart, Genie can ask which one to change. Answer with a name or position such as “the second one”. **New chat** clears conversational references.
 
+### Diet and dish changes
+
+Tell Genie “I’m vegetarian, no peanuts” and try “Clear cart” → “Show me spicy paneer” → “The first one” → “Make it milder”. Genie keeps the diet and exclusions for the conversation, including when you empty the cart. It can start a fresh budget and delivery window for the next meal. Use **Profile** for restrictions that should apply to every session and external MCP client. **New chat** clears the conversation. It leaves the profile and any restrictions on the current cart intact.
+
+For a spice change, Genie looks for a variant of the same dish, then a compatible dish from the same family. It checks the entire quantity against the remaining budget. If no match is available, it keeps the original item and asks which dish you want instead. A named replacement also has to pass the menu and cart checks. Every successful swap opens a fresh preview.
+
+Genie can only check the allergens listed in the dataset. A declared allergy it recognizes as unsupported, such as sesame, pauses ordering in that chat. It cannot verify cross-contact or unlisted ingredients.
+
 ### Personal picks and order memory
 
 On the welcome screen, choose **Breakfast picks** or the equivalent shortcut for the current time in India. Try “Suggest lunch under ₹300 without dairy”, “What should I eat right now?” or “Kuch suggest karo”. Genie shows up to three choices with reasons, prices and ETA. You can request another mealtime explicitly. Select **Add** or reply “first” to review the cart. Only a separate confirmation can place an order.
@@ -324,27 +332,31 @@ Each case gets a fresh account through `POST /api/eval/token`. The runner sends 
 
 The command prints individual outcomes and aggregate metrics, then writes `.local/eval.md` and `.local/eval.json`. It exits nonzero for failures, failed controls or Gemini fallback in live mode. Add `-- --strict` to also fail on blocked cases. The default run explicitly disables Gemini in its own process, even when a key is present.
 
+The [additional safety suite](test/safety.test.ts) exercises 71 cases outside the scored benchmark. They cover dietary declarations across turns, English and Hinglish exclusions, cart edits and substitutions, conditional approvals, shared counters, model proposals and temporary provider failures. Run it separately with `npx tsx --test test/safety.test.ts` against the local test database.
+
 ### Live Gemini comparison on 27 December 2026
 
-**Both planners completed 34 of 40 tasks (85%).** The same six catalogue requests were blocked in both runs. Neither run had a constraint violation or an unexpected failure. The [paired results](eval/comparison.md) show each outcome and latency. The [Gemini report](eval/gemini.md) also lists recommendations, quoted dishes and safety checks.
+**The local planner completed 34 of 40 tasks (85%).** The Gemini-enabled run had the same outcomes with three local fallbacks. The [paired report](eval/comparison.md) withholds a Gemini score because 36 of the 39 eligible calls produced verified model plans. The [mixed run](eval/gemini.md) lists the actual recommendations, quoted dishes and safety checks.
 
-| Measure | Local | Gemini 3.5 Flash-Lite enabled |
+| Measure | Local | Gemini 3.5 Flash-Lite with fallback |
 | --- | ---: | ---: |
 | Passed / blocked / failed | 34 / 6 / 0 | 34 / 6 / 0 |
-| Mean / p95 time per case | 55.50 / 159 ms | 1,156.15 / 1,515 ms |
+| Mean / p95 time per case | 46.23 / 115 ms | 1,240.80 / 2,692 ms |
 | Mean MCP calls | 2.60 | 2.60 |
-| Chat turns / simulated orders | 48 / 5 | 50 / 5 |
-| Model calls / fallbacks | 0 / 0 | 39 / 0 |
-| Estimated model cost for the 40 cases | $0 | $0.00726 |
+| Chat turns / simulated orders | 48 / 5 | 49 / 5 |
+| Model calls / fallbacks | 0 / 0 | 39 / 3 |
+| Estimated model cost for the 40 cases | $0 | Unknown, three missing usage records |
 | Separate safety checks | 9/9 | 9/9 |
 
-Both passes ran on the same local app and PostgreSQL database, with the same profiles, grader and unmodified catalogue. The Gemini pass used the live API. All 39 model requests produced validated plans. Case 6 used the local recommendation path by design. Both planners scored 34/39 on the model-eligible subset. This measures a single run across 13 distinct requests. Network time is included, and pacing between cases at nine model requests per minute is excluded. The public Render smoke check runs separately.
+Both passes used the same local app, PostgreSQL database, grader and unmodified catalogue. Case 6 uses the local recommendation path by design. There are 13 distinct requests across the 40 profiles. Network time is included. Pacing between cases at 12 model requests per minute is excluded. The Vercel smoke check runs separately.
 
-The estimate uses 15,543 input and 1,039 output tokens at the [standard paid rates](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) of $0.30 and $2.50 per million, respectively. The extra safety checks used one model call costing an estimated $0.00020. Actual charges depend on the account tier. These figures exclude earlier runs and smoke checks.
+Cases **10, 11 and 27** used fallback. Provider checks showed intermittent HTTP 503 responses with a requested 30-second wait, beyond the chat deadline. Each of the three cases passed a separate recheck using Gemini with zero violations. Their outcomes were a refusal (1,108 ms), a clarification (822 ms) and a recommendation (656 ms). These rechecks leave the original results unchanged. The [previous complete comparison](https://github.com/anilyadav23/twiggy-genie/blob/a0ccb3d/eval/comparison.md) remains available.
+
+The mixed run reported 17,409 input tokens and 934 output tokens. At assumed rates of $0.30 and $2.50 per million, the reported tokens cost an estimated $0.00756. The total remains unknown. The nine controls added an estimated $0.00022 and the three rechecks added $0.00061. Actual charges depend on the account tier. These estimates exclude earlier runs and smoke checks.
 
 **What changed after the first live run?** Gemini initially completed 32/40 (80%). When we reproduced the two failures, Gemini proposed “light lunch” as a literal dish in case 2 and “gourmet special” for “something nice” in case 4. Genie now uses meal and diet terms as filters and asks a focused question for vague requests. The hosted smoke check also exposed a direct order being treated as browsing. Clear commands for a recognized food now reach a cart preview, with checkout still requiring explicit approval. [Regression tests](test/genie.test.ts) replay the observed model proposals.
 
-### Local reference run on 26 December 2026
+### Local reference run on 27 December 2026
 
 **34/40 tasks succeeded (85%).** Six had no valid match. No constraint violations were observed. The [case report](eval/results.md) lists all 40 cases, results grouped by request text and the nine separate controls. The run used Node.js v26.13.1 on Windows and the deterministic local planner. No live Gemini calls were made.
 
@@ -354,14 +366,14 @@ The estimate uses 15,543 input and 1,039 output tokens at the [standard paid rat
 | Cases with violations | 0 | 0 |
 | Chat turns / simulated orders | 48 / 5 | 27 / 9 |
 | Total MCP calls / mean per case | 104 / 2.60 | 72 / 8.00 |
-| Mean first turn | 33.67 ms | 38.44 ms |
-| Mean latency per case | 43.33 ms | 103.78 ms |
-| Median / p95 per case | 27 / 121 ms | 102 / 119 ms |
+| Mean first turn | 36.88 ms | 39.33 ms |
+| Mean latency per case | 46.23 ms | 113.22 ms |
+| Median / p95 per case | 33 / 115 ms | 111 / 126 ms |
 | Model calls / tokens / model cost | 0 / 0 / $0 | 0 / 0 / $0 |
 
 Latency sums each chat request through the end of its SSE stream, including follow-up turns. It excludes account setup, grading queries, simulated user thinking time and cleanup. Percentiles use nearest rank. Each MCP call counts once at its start, including retries or failures. Cases run sequentially against local PostgreSQL with weather disabled. The eight restaurant recommendation controls include an extra turn to choose a dish before the preview. These timings do not predict hosted model latency.
 
-Compared with the baseline on [a602ae7](https://github.com/anilyadav23/twiggy-genie/commit/a602ae7), mean case latency fell from 534.83 ms to 43.33 ms after removing the artificial delay between words. Five additional read-only calls check affordable serving counts after a search misses. The grader, input data and denominator stayed the same.
+Compared with the baseline on [a602ae7](https://github.com/anilyadav23/twiggy-genie/commit/a602ae7), mean case latency fell from 534.83 ms to 46.23 ms after removing the artificial delay between words. Five additional read-only calls check affordable serving counts after a search misses. The grader, input data and denominator stayed the same.
 
 ### How cases are graded
 
@@ -397,6 +409,8 @@ Use `npm run eval:compare` for a paired benchmark after adding `GEMINI_API_KEY` 
 Read `.local/comparison.md` for both the full 40-case scores and the 39 model-eligible cases, latency, calls, costs and individual outcomes. The report withholds the live score if any sample uses fallback or misses its expected route. Separate `.local/eval-local` and `.local/eval-gemini` files in Markdown and JSON retain raw outcomes, including any fallback. Verify the deployed planner separately with the [public smoke test](#deploy-and-verify).
 
 Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in the ignored `.env`. Running `npm run eval -- --gemini` sends the benchmark requests to the configured model and can incur charges. Set `EVAL_INPUT_USD_PER_MILLION` and `EVAL_OUTPUT_USD_PER_MILLION` to the applicable per-million token prices to estimate cost. The runner uses the [Interactions API usage counters](https://aistudio.google.com/api-reference/interactions-api), adding tool-use tokens to input and thought tokens to output. Missing usage, cached tokens or missing prices produce a null cost for affected runs. The report records model, rates, tokens, model calls and fallback cases. The estimate excludes hosting and database costs.
+
+If a provider incident causes fallbacks, wait for service recovery and run `npm run eval -- --recheck`. This replays only fallback cases from the last paired run against fresh users with the original dataset. It records diagnostics in `.local/recheck.json` without replacing any scored reports. The recheck uses additional model quota.
 
 ## Deploy and verify
 

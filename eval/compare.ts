@@ -93,12 +93,13 @@ export function comparison(local: Row[], live: Row[], model: string) {
         ["Mean latency (ms)", "meanMs"],
         ["Median latency (ms)", "p50Ms"],
         ["p95 latency (ms)", "p95Ms"],
-        ["Model calls", "modelCalls"],
+        ["Model planning calls", "modelCalls"],
+        ["Additional HTTP retries", "providerRetries"],
         ["Fallback cases", "fallbackCases"],
         ["Input tokens", "inputTokens"],
         ["Output tokens", "outputTokens"],
         ["Thinking tokens", "thoughtTokens"],
-        ["Estimated model cost (USD)", "modelCostUsd"],
+        ["Estimated cost of reported tokens (USD)", "modelCostUsd"],
       ] as const
     ).map(
       ([label, key]) =>

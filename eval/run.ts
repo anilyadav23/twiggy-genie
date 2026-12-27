@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createDb } from "../src/db.js";
 import { createApp } from "../src/app.js";
 import { authenticate } from "../src/auth.js";
@@ -12,17 +12,23 @@ import { Judge } from "./grade.js";
 import { groupByText, scorecard, summary, type Row } from "./report.js";
 import { comparison, localSuggestion, verifiedRoute } from "./compare.js";
 import { meter, ratesFromEnv } from "./usage.js";
-import { usageChannel, modelName } from "../src/genie/planner.js";
+import { usageChannel, retryChannel, modelName } from "../src/genie/planner.js";
 
 // Isolate the deterministic run from any developer key in .env.
 const args = process.argv.slice(2);
 const compare = args.includes("--compare");
+const recheck = args.includes("--recheck");
 if (
-  args.some((v) => !["--gemini", "--strict", "--compare"].includes(v)) ||
+  args.some(
+    (v) => !["--gemini", "--strict", "--compare", "--recheck"].includes(v),
+  ) ||
+  (recheck && args.length !== 1) ||
   (compare && args.includes("--gemini"))
 )
-  throw Error("Supported options: [--gemini | --compare] [--strict]");
-const live = compare || args.includes("--gemini");
+  throw Error(
+    "Supported options: [--gemini | --compare] [--strict], or --recheck alone",
+  );
+const live = recheck || compare || args.includes("--gemini");
 process.env.ENABLE_WEATHER = "false";
 const key = live ? process.env.GEMINI_API_KEY?.trim() : undefined;
 if (live && !key)
@@ -57,6 +63,7 @@ async function post(path: string, body: object, token?: string) {
 async function run(task: Scenario, gemini: boolean): Promise<Row> {
   const usage = meter(gemini ? rates : undefined);
   usageChannel.subscribe(usage.record);
+  retryChannel.subscribe(usage.retry);
   try {
     const judge = new Judge(task, catalogue);
     const turnsMs: number[] = [];
@@ -123,6 +130,7 @@ async function run(task: Scenario, gemini: boolean): Promise<Row> {
     return row;
   } finally {
     usageChannel.unsubscribe(usage.record);
+    retryChannel.unsubscribe(usage.retry);
   }
 }
 try {
@@ -144,7 +152,32 @@ try {
       "The development catalogue differs from the v1 archive. Check the database and seed before evaluating.",
     );
   }
-  if (compare) {
+  if (recheck) {
+    // Only replay fallback IDs. Load prompts and profiles from the original
+    // dataset and keep these diagnostics out of the paired results.
+    const prior = JSON.parse(await readFile(".local/eval-gemini.json", "utf8"));
+    if (prior.datasetSha256 !== sha256 || prior.planner !== modelName())
+      throw Error("Run eval:compare with this dataset and model first.");
+    const rows: Row[] = [];
+    for (const task of [...samples, ...probes]) {
+      const original = [...prior.results, ...prior.supplemental].find(
+        (r) => r.id === task.id,
+      );
+      if (!original?.modes.includes("fallback")) continue;
+      if (rows.length && rpm) await delay(Math.ceil(60_000 / rpm));
+      const row = await run(task, true);
+      rows.push(row);
+      if (!verifiedRoute(row) || row.status === "fail") process.exitCode = 1;
+    }
+    await writeFile(
+      ".local/recheck.json",
+      JSON.stringify(rows, null, 2) + "\n",
+    );
+    console.log(
+      "Diagnostic rechecks only. The benchmark reports are unchanged.",
+      rows.length,
+    );
+  } else if (compare) {
     const local = await suite(false);
     const remote = await suite(true);
     const report = comparison(local.results, remote.results, remote.planner);

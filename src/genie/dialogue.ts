@@ -15,7 +15,7 @@ export type Suggestions = {
 export type Clarification = {
   plan: Plan;
   version: number;
-  field: "food" | "line" | "quantity";
+  field: "food" | "line" | "quantity" | "replacement";
 };
 
 // The dialogue stores only a structured search and the actual choices. Keep
@@ -316,6 +316,23 @@ export function answerClarification(
 ): Plan | undefined {
   if (previous.version !== cart.version) return;
   const reply = clean(text);
+  if (previous.field === "replacement") {
+    const answer = localPlan(reply);
+    if (
+      answer.dish &&
+      !answer.unknownRestriction &&
+      !/[?]|\b(?:or|ya|not|don['’]?t|never|if|unless|mat|nahi|show|suggest|whether|would|should|can|could|what|which)\b/i.test(
+        text,
+      ) &&
+      ["add", "browse"].includes(answer.intent)
+    )
+      return {
+        ...refineSearch(previous.plan, answer),
+        intent: "swap",
+        target: previous.plan.target,
+        spiceChange: previous.plan.spiceChange,
+      };
+  }
   if (previous.field === "line") {
     const index = ordinal(reference(reply));
     const named = cart.items.filter((i) =>

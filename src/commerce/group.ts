@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
+import { sharedLimit } from "../rate-store.js";
 import { z } from "zod";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { Allergen, Diet } from "../generated/prisma/enums.js";
@@ -79,6 +80,7 @@ export function hostRoutes(db: PrismaClient) {
 export function guestRoutes(db: PrismaClient) {
   const router = Router();
   const limiter = rateLimit({
+    ...sharedLimit(db, "group"),
     windowMs: 60_000,
     limit: 120,
     legacyHeaders: false,

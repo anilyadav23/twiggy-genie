@@ -21,12 +21,16 @@ export function ratesFromEnv(): Rates | undefined {
 // One process, one ephemeral server, one scenario at a time. Never infer zero cost from missing usage.
 export function meter(rates?: Rates) {
   let modelCalls = 0,
+    providerRetries = 0,
     inputTokens = 0,
     outputTokens = 0,
     thoughtTokens = 0,
     unknownUsage = 0,
     cachedTokens = 0;
   return {
+    retry() {
+      providerRetries++;
+    },
     record(value: unknown) {
       modelCalls++;
       const parsed = counters.safeParse(value);
@@ -51,6 +55,7 @@ export function meter(rates?: Rates) {
               1e6;
       return {
         modelCalls,
+        providerRetries,
         inputTokens,
         outputTokens,
         thoughtTokens,

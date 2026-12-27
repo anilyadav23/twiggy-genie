@@ -69,6 +69,14 @@ model User {
   orders         Order[]
 }
 
+model RequestWindow {
+  key       String   @id @db.Char(64)
+  hits      Int
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
+}
+
 model Session {
   tokenHash String   @id @db.Char(64)
   userId    String   @db.Uuid

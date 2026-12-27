@@ -13,6 +13,7 @@ import {
   type Limits,
   type Listing,
   type Profile,
+  type Restrictions,
 } from "./rules.js";
 
 type Line = { quantity: number; dish: Dish };
@@ -110,6 +111,30 @@ export function viewCart(db: PrismaClient, userId: string) {
     },
     { isolationLevel: "RepeatableRead" },
   );
+}
+
+// Bind a newly declared restriction to an existing shared cart, including
+// quotes issued before this turn. Do not change the saved profile or items.
+export async function tightenCart(
+  db: PrismaClient,
+  userId: string,
+  requested: Pick<Restrictions, "diet" | "allergens">,
+) {
+  await db.$transaction(async (tx) => {
+    await lockAccount(tx, userId);
+    const cart = await tx.cart.findUniqueOrThrow({ where: { userId } });
+    if (!cart.restaurantId) return;
+    const next = narrow(cart, requested);
+    if (
+      next.requestedDiet === cart.requestedDiet &&
+      next.extraAllergens.length === cart.extraAllergens.length
+    )
+      return;
+    await tx.cart.update({
+      where: { userId },
+      data: { ...next, version: { increment: 1 } },
+    });
+  });
 }
 
 async function propose(

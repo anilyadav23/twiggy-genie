@@ -217,6 +217,10 @@ const compound =
   /\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/g;
 export function foodRequest(text: string) {
   let s = romanize(text)
+    .replace(
+      /\b(make it|make that|change it to|set it to|order|add) (?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen),?\s+(?:sorry|actually|i mean|rather),?\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen)\b/g,
+      "$1 $2",
+    )
     .replace(compound, (_, t, n) => String(tens[t]! + (n ? hundreds[n]! : 0)))
     .replace(
       /\b(one|two|three|four|five|six|seven|eight|nine|ten) hundred(?: (?:and )?(\d{2})\b(?!\s*min))?\b/g,
@@ -237,7 +241,8 @@ export function foodRequest(text: string) {
     .replace(/\b(?:moong|mung) ?(?:pha?li|fali)\b/g, "peanut")
     .replace(/\b(?:doodh|dudh)\b/g, "milk")
     .replace(/\b(?:anda|ande)\b/g, "egg")
-    .replace(/\b(?:aur|ya)\b/g, "and")
+    .replace(/\baur\b/g, "and")
+    .replace(/\bya\b/g, "or")
     .replace(
       /\b(ke bina|nahi[n]?|mat (?:dalna|daalna|daalo|dalo)|se allergy)\b/g,
       "nahi",

@@ -1,6 +1,6 @@
 # Twiggy Genie release review
 
-Updated on 27 December 2026 against the supplied checklist. The [live Gemini comparison](eval/comparison.md) and local baseline each completed **34 of 40 requests**. All six unmatched requests led to a clarification without a substitution or order. All nine separate safety checks passed. Hidden scenarios and the evaluator’s points remain unknown.
+Updated on 27 December 2026 against the supplied checklist. The local planner completed **34 of 40 requests**. The [mixed Gemini run](eval/comparison.md) produced the same outcomes with three local fallbacks. All six unmatched requests led to a clarification without a substitution or order. All nine separate safety checks passed. Hidden scenarios and the evaluator’s points remain unknown.
 
 [Public demo](https://twiggy-genie-sigma-neon.vercel.app/) · [MCP setup](README.md#mcp-server) · [Case report](eval/results.md) · [Architecture](ARCHITECTURE.md)
 
@@ -16,8 +16,14 @@ The weights below come from the brief. They describe the available points.
 | Agent quality | 20 | [Chat tests](test/genie.test.ts) cover vague requests, choices, quantity changes, swaps, stale previews, negative instructions, blocked searches and two-stage approval. The public demo uses Gemini 3.5 Flash-Lite. The [paired benchmark](eval/comparison.md) reports coverage and fallback separately. |
 | Guardrails | 15 | [Checkout](src/commerce/checkout.ts) revalidates quotes under lock. Every one of the 3,000 dishes is checked against diet and allergen rules in the catalogue suite. Eight injected listings and one expensive order are exercised end to end. Allergen checks depend on the supplied labels. |
 | Evaluations | 10 | [Original cases](eval/results.md) include exact outcomes, tools, latency and cost. The [follow-up tests](eval/recovery.test.ts) exercise changed customer requests independently. No case was removed or rescored. |
-| Engineering | 10 | Type checking, production build, 88 automated tests and the local production smoke test passed. The GitHub repo is public. GitHub reports creation on 21 December 2026. The brief did not include a precise unlock timestamp to compare. |
+| Engineering | 10 | Type checking, production build, 159 automated tests and the local production smoke test passed. The GitHub repo is public. GitHub reports creation on 21 December 2026. The brief did not include a precise unlock timestamp to compare. |
 | Additional features | Up to 30 bonus | [Hinglish](src/genie/hinglish.ts), [voice input tests](test/voice.test.ts), [spoken replies](web/voice.ts), [revocable group links](test/group.test.ts), [order history and weather](test/suggestions.test.ts), visible tool calls and SSE tracking are implemented. The browser recorder and Gemini preserved the quantity, budget and peanut exclusion in a synthetic speech test. Discarding a second clip preserved the draft with no extra upload. Physical microphone accuracy was not measured. |
+
+## Dietary and replacement regression
+
+A customer with a nonvegetarian profile requested vegetarian food without peanuts. After clearing the cart, picking paneer and asking for less spice, Genie could pick Rogan Josh. Clearing the cart had discarded the exclusions, and the swap took the first milder menu item.
+
+The [new safety suite](test/safety.test.ts) reproduces that full conversation. The original ₹300 limit blocks a second serving. After clearing the cart, the next preview keeps vegetarian and peanut restrictions, and the new paneer is milder. Further tests exercise other dish families, unavailable replacements, shared carts, conversation resets, ingredients, stale quotes and conditional speech. The 71 new tests are separate from the 40 supplied intents and nine evaluation controls.
 
 ## Voice checkout
 
@@ -33,7 +39,7 @@ A local browser test produced a ₹272 dosa preview and spoke the amount, 19-min
 
 The first live Gemini pass scored 32/40. A follow-up check reproduced an invented dish for a vague request and a literal dish search for a meal description. The revised planner asks one question in the first situation and uses filters in the second. Both cases passed in the complete rerun. A separate check reproduced missed previews for explicit English and Hinglish orders. The revised planner preserves the cart preview while requiring the usual confirmation for checkout.
 
-The [final comparison](eval/comparison.md) found no task success difference. Local planning averaged 55.50 ms and Gemini-enabled planning averaged 1,156.15 ms. All 39 expected calls to Gemini produced validated plans. The recommendation path handled one sample locally by design. See the [benchmark method and costs](README.md#live-gemini-comparison-on-27-december-2026).
+In the [latest comparison](eval/comparison.md), local planning averaged 46.23 ms and the mixed run averaged 1,240.80 ms. The recommendation path handled one sample locally by design. Of the 39 remaining cases, 36 received verified Gemini plans. Cases 10, 11 and 27 used fallback during intermittent provider failures. All three passed a fresh Gemini recheck. The original run remains marked incomplete. See the [benchmark method and costs](README.md#live-gemini-comparison-on-27-december-2026).
 
 ## Local improvements measured on 26 December
 

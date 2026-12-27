@@ -38,6 +38,16 @@ The agent recognizes consent separately from meal planning. Restaurant descripti
 
 Specific dish requests use the catalogue's `dishName` filter, avoiding accidental matches on restaurant branding. A failed search can keep one [follow-up search](src/genie/alternatives.ts) in the authenticated conversation. It carries effective restrictions and a cart version. A price check can identify a smaller affordable quantity without adding anything. A reply to this question only searches. The customer must select an offer, review the new quote and then confirm it. The server consumes pending context on the next turn. An authenticated `POST /api/genie/reset` discards that session’s conversation without deleting its cart.
 
+Planning has a 12-second deadline. The planner retries HTTP 502, 503 or 504 at most twice within that deadline. A Retry-After header, rate limit or rejected request leads to local planning immediately. Only the model request is retried. The evaluation reports extra attempts separately and withholds the live score if the planner falls back.
+
+### Dietary limits and substitutions
+
+[Session preferences](src/genie/preferences.ts) store only the strictest diet and the union of recognized exclusions. Clearing a cart resets meal limits such as price, quantity and ETA. The conversation keeps dietary restrictions until reset, logout or expiry. A declaration on a nonempty cart also tightens its rules under the account lock and advances its version. Older quotes become stale. The user can remove a conflicting item. Group members inherit the cart rules. A profile change is the way to set durable limits across clients.
+
+Genie checks the preview against the session again because a different client can refill the cart. A known unsupported allergy pauses ordering in Genie for that conversation. The catalogue offers no guarantees about omitted ingredients.
+
+[Replacement selection](src/genie/replacement.ts) checks the menu against the current rules and the budget available for all replacement servings. A relative edit preserves the dish family, vegetarian classification and any Jain suitability. It must move spice in the requested direction. Exact variants rank first. When the cart line or substitute is unclear, Genie keeps the item and asks one question. A successful edit streams its result before requesting a new quote.
+
 ## Order history and recommendations
 
 [Personalization](src/genie/suggestions.ts) runs on demand, including when Gemini is configured. Genie processes personal requests locally. It reads only the authenticated account’s latest 30 delivered orders in the current city, selecting dish IDs and cuisine. A dish earns one count per order regardless of quantity. A group order belongs to its host. Memory is derived from order records, with no additional profile store or migration.
@@ -112,7 +122,8 @@ The [simulator](src/commerce/orders.ts) advances orders through PLACED, ACCEPTED
 
 ### Limits and recovery
 
-- [Conversation state](src/genie/session.ts) lives on the PostgreSQL session row. A conditional update leases one turn at a time. The lease expires in five minutes after a crash, and a stale writer cannot overwrite a newer turn. Chat context becomes unusable after 30 idle minutes or session expiry. Reset clears it and logout deletes the session. Quotes have independent expiry and consumption checks. Rate counters remain per instance.
+- [Conversation state](src/genie/session.ts) lives on the PostgreSQL session row. A conditional update leases one turn at a time. The lease expires in five minutes after a crash, and a stale writer cannot overwrite a newer turn. Chat context becomes unusable after 30 idle minutes or session expiry. Reset clears it and logout deletes the session. Quotes have independent expiry and consumption checks.
+- Production and Vercel instances share [fixed rate windows](src/rate-store.ts) in PostgreSQL for authentication, evaluation tokens, guest carts, chat and transcription. Each key hashes the route scope and client network identifier. An atomic upsert increments or restarts the window. Expired counters are reclaimed opportunistically. Development uses in-process counters.
 - The public test token route is deliberately enabled for the challenge. It creates separate simulated accounts. Rate limits reduce abuse but do not bound total model spend. Apply provider quotas before enabling Gemini. Disable evaluation tokens outside the assessment and schedule data retention before accepting real customer information.
 - This configuration is for a demo. [Render's free tier](https://render.com/docs/free) sleeps after inactivity and free databases expire after 30 days. Plan backups and a persistent database before relying on it. There are no payments or real deliveries.
 - After a deployment, run the smoke test and inspect the deployment and application logs on failure. Keep secrets and bearer tokens out of logs. Roll back to a schema-compatible application version or fix forward with a reviewed migration. Database changes survive application rollbacks.

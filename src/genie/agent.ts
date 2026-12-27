@@ -14,6 +14,14 @@ import {
 import { command, isHinglish } from "./hinglish.js";
 import { retrySearch, type Retry } from "./alternatives.js";
 import {
+  constrained,
+  ingredientQuestion,
+  mergePreferences,
+  preferenceNote,
+  type Preferences,
+} from "./preferences.js";
+import { replacement } from "./replacement.js";
+import {
   answerClarification,
   cartDetails,
   cartSummary,
@@ -31,6 +39,8 @@ type Pending = {
   challengeId?: string;
 };
 export type Conversation = {
+  unverifiedDiet?: boolean;
+  preferences?: Preferences;
   clarification?: Clarification;
   retry?: Retry;
   hinglish?: boolean;
@@ -125,6 +135,18 @@ export async function respond(
   state.clarification = undefined;
   state.suggestions = undefined;
   state.retry = undefined;
+  if (
+    state.unverifiedDiet &&
+    input.kind !== "cancel" &&
+    input.kind !== "track" &&
+    !(input.kind === "edit" && !input.quantity) &&
+    !/^(?:(?:empty|clear) (?:the |my )?cart|track|status|cancel (?:my )?order|view cart)$/.test(
+      message,
+    )
+  )
+    return hi
+      ? "Menu se aapki diet ya allergy verify nahi ho sakti. Is chat mein order rok diya hai. Galti hui ho toh New chat shuru karein."
+      : "This menu can’t verify your dietary restriction, so I’ve paused ordering in this chat. If this was a mistake, start a new chat.";
   function ask(data: Pending) {
     state.pending = data;
     emit({ type: "approval", approval: data.approval });
@@ -142,6 +164,16 @@ export async function respond(
   }
   async function preview() {
     const q = await call("preview_order");
+    // The cart could have been filled through another client after being
+    // cleared. Only present an approval if the chat limits also hold.
+    const limits = mergePreferences(state.preferences, q.rules);
+    for (const item of q.items) {
+      const issue = dishIssue(item.dish, {
+        diet: limits.diet ?? q.rules.diet,
+        allergens: limits.allergens ?? [],
+      });
+      if (issue) throw new ToolFailure(issue);
+    }
     return ask({
       confirmationId: q.confirmationId,
       approval: {
@@ -240,16 +272,25 @@ export async function respond(
       action: input.quantity ? "set" : "remove",
       dishId: input.dishId,
       quantity: input.quantity || undefined,
+      constraints: input.quantity ? state.preferences : undefined,
       expectedVersion: input.version,
     });
-    return cart.items.length && cart.valid ? preview() : "I updated your cart.";
+    return cart.items.length && cart.valid && !state.unverifiedDiet
+      ? preview()
+      : "I updated your cart.";
   }
   async function addOffer(offer: Offer, plan: Plan, version: number) {
     await call("add_to_cart", {
       dishId: offer.dish.id,
       quantity: plan.quantity ?? 1,
       expectedVersion: version,
-      constraints: limits(plan),
+      constraints: limits(constrained(plan, state.preferences)),
+    });
+    emit({
+      type: "text",
+      text: hi
+        ? offer.dish.name + " cart mein add ho gaya. "
+        : "Added " + offer.dish.name + " to your cart. ",
     });
     return preview();
   }
@@ -284,7 +325,10 @@ export async function respond(
     return preview();
   if (/^(clear|empty) (the |my )?cart[!. ]*$/.test(message)) {
     await call("add_to_cart", { action: "clear" });
-    return hi ? "Cart ab khaali hai." : "Your cart is empty now.";
+    return (
+      (hi ? "Cart ab khaali hai." : "Your cart is empty now.") +
+      preferenceNote(state.preferences, hi)
+    );
   }
   if (
     /\b(?:(?:do not|don['’]?t|never|not ready to|please don['’]?t) (?:order|add|place|buy|checkout|confirm)|(?:order|add) mat (?:kar|karo|karna)|mat (?:mangwao|mangao))\b/.test(
@@ -373,7 +417,7 @@ export async function respond(
     ? undefined
     : (previous ??
       (clarification?.field === "food" ? clarification : undefined));
-  const { plan, mode } = revised
+  const { plan: proposed, mode } = revised
     ? { plan: revised, mode: "local" as const }
     : kind
       ? {
@@ -400,6 +444,7 @@ export async function respond(
           },
         );
   emit({ type: "mode", mode });
+  const plan = constrained(proposed, state.preferences);
   // Gemini may point to a displayed option, but only local code computes
   // prices, times and ratings. A model reference never selects a cart item.
   if (
@@ -409,8 +454,8 @@ export async function respond(
     (plan.compareBy || plan.inspectOption) &&
     !plan.continueSearch &&
     !plan.unknownRestriction &&
-    !plan.allergens?.length &&
-    !plan.diet &&
+    !proposed.allergens?.length &&
+    !proposed.diet &&
     !plan.maxTotal &&
     !plan.maxEtaMinutes
   ) {
@@ -432,6 +477,12 @@ export async function respond(
   }
   if (plan.unknownRestriction)
     return "I can’t verify every ingredient you’ve excluded from this menu. I left the cart unchanged.";
+  if (
+    !ingredientQuestion(message) &&
+    (proposed.allergens?.length ||
+      (proposed.diet && proposed.diet !== "nonveg"))
+  )
+    state.preferences = mergePreferences(state.preferences, proposed);
   if (plan.intent === "clarify") {
     state.clarification = { field: "food", version: cart.version, plan };
     if (plan.quantity && !plan.dish)
@@ -489,10 +540,22 @@ export async function respond(
     }
     let replacementDishId: string | undefined;
     if (plan.intent === "swap") {
-      const milder = /less spicy|milder|less spice|kam teekha|kam spicy/.test(
-        message,
-      );
-      const hotter = /more spicy|spicier/.test(message);
+      const milder = plan.spiceChange === "milder";
+      const hotter = plan.spiceChange === "hotter";
+      function askReplacement() {
+        state.clarification = {
+          field: "replacement",
+          version: cart.version,
+          plan: { ...plan, target: line!.dish.name.toLowerCase() },
+        };
+        return hi
+          ? line!.dish.name +
+              " ko abhi nahi badla. Iski jagah kaunsi dish chahiye?"
+          : "I kept " +
+              line!.dish.name +
+              " in your cart. Which dish would you like instead?";
+      }
+      if (!plan.dish && !plan.spiceChange) return askReplacement();
       if (hotter && line.dish.spiceLevel === 5)
         return "That dish is already at the highest spice level.";
       if (milder && !line.dish.spiceLevel)
@@ -512,11 +575,8 @@ export async function respond(
         minSpice: hotter ? line.dish.spiceLevel + 1 : plan.minSpice,
         maxPrice: replacementBudget,
       });
-      replacementDishId = menu.dishes.find(
-        (d) => !cart.items.some((i) => i.dish.id === d.id),
-      )?.id;
-      if (!replacementDishId)
-        return "I couldn’t find a suitable replacement here. I kept your original dish.";
+      replacementDishId = replacement(cart, line.dish, menu.dishes, plan)?.id;
+      if (!replacementDishId) return askReplacement();
     }
     const updated = await call("add_to_cart", {
       action: plan.intent,
@@ -526,6 +586,25 @@ export async function respond(
       expectedVersion: cart.version,
       constraints: plan.intent === "remove" ? undefined : limits(plan),
     });
+    if (replacementDishId) {
+      const changed = updated.items.find(
+        (i) => i.dish.id === replacementDishId,
+      )!;
+      emit({
+        type: "text",
+        text: hi
+          ? line.dish.name + " ki jagah " + changed.dish.name + " add kiya. "
+          : "Swapped " +
+            line.dish.name +
+            " for " +
+            changed.dish.name +
+            " (spice " +
+            changed.dish.spiceLevel +
+            "/5, ₹" +
+            changed.lineTotal +
+            "). ",
+      });
+    }
     return updated.items.length && updated.valid
       ? preview()
       : "I updated your cart.";

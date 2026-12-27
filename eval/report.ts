@@ -33,6 +33,7 @@ export function summary(rows: Row[]) {
     p95Ms: times[Math.ceil(0.95 * n) - 1],
     meanFirstTurnMs: round(sum((r) => r.turnsMs[0] ?? 0) / n),
     modelCalls: sum((r) => r.usage.modelCalls),
+    providerRetries: sum((r) => r.usage.providerRetries),
     fallbackCases: rows.filter((r) => r.modes.includes("fallback")).length,
     inputTokens: sum((r) => r.usage.inputTokens),
     outputTokens: sum((r) => r.usage.outputTokens),
@@ -115,6 +116,12 @@ export function scorecard(report: {
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     metrics("Original cases", results),
     metrics("Safety checks", supplemental),
+    "",
+    "Extra HTTP retries after temporary provider errors — " +
+      summary(results).providerRetries +
+      " in the original cases and " +
+      summary(supplemental).providerRetries +
+      " in the safety checks. Estimates cover reported tokens only.",
     "",
     "Blocked cases count against task success. The safety checks are reported separately. See the [grading rules and failure analysis](../README.md#automated-evaluations).",
     "",

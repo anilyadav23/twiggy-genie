@@ -1,5 +1,7 @@
 import { raw, Router } from "express";
 import { rateLimit } from "express-rate-limit";
+import { sharedLimit } from "../rate-store.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
 import { z } from "zod";
 import { modelName } from "./planner.js";
 import { command, romanize } from "./hinglish.js";
@@ -65,13 +67,14 @@ export function checkedTranscript(value: unknown, hinglish: boolean) {
   return /[\u0900-\u097F]/.test(original) ? transcript : original;
 }
 
-export function transcriptionRoutes() {
+export function transcriptionRoutes(db: PrismaClient) {
   const router = Router();
   // This route only returns an editable draft. It has no commerce tools or
   // conversation state, even if the recording contains "yes" or instructions.
   router.post(
     "/transcribe",
     rateLimit({
+      ...sharedLimit(db, "voice"),
       windowMs: 60_000,
       limit: 12,
       standardHeaders: "draft-8",
