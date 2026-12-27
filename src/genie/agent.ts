@@ -13,21 +13,31 @@ import {
 } from "./suggestions.js";
 import { command, isHinglish } from "./hinglish.js";
 import { retrySearch, type Retry } from "./alternatives.js";
+import {
+  answerClarification,
+  cartDetails,
+  cartSummary,
+  moreOptions,
+  refinement,
+  refineSearch,
+  resolveOffer,
+  type Clarification,
+  type Suggestions,
+} from "./dialogue.js";
 
-type Suggestions = { offers: Offer[]; plan: Plan; version: number };
 type Pending = {
   approval: Approval;
   confirmationId: string;
   challengeId?: string;
 };
 export type Conversation = {
+  clarification?: Clarification;
   retry?: Retry;
   hinglish?: boolean;
   pending?: Pending;
   suggestions?: Suggestions;
   orderId?: string;
 };
-const names = ["first", "second", "third"];
 const cuisines = new Set([
   "south indian",
   "north indian",
@@ -94,6 +104,7 @@ export async function respond(
 ): Promise<string> {
   const pending = state.pending;
   const previous = state.suggestions;
+  const clarification = state.clarification;
   const retry = state.retry;
   const raw = input.kind === "text" ? command(input.message) : "";
   // A short answer belongs to the last question. An old approval token
@@ -108,9 +119,10 @@ export async function respond(
     else if (!approving && !/^(no|first|second|third|[123])$/.test(message))
       state.hinglish = false;
   }
-  const hi = state.hinglish;
+  const hi = state.hinglish ?? false;
   // Every new turn consumes the pending opportunity, including a rejection or an edit.
   state.pending = undefined;
+  state.clarification = undefined;
   state.suggestions = undefined;
   state.retry = undefined;
   function ask(data: Pending) {
@@ -146,8 +158,14 @@ export async function respond(
     });
   }
   if (shortReply && previous && approving) {
-    if (previous.offers.length === 1)
-      return addOffer(previous.offers[0]!, previous.plan, previous.version);
+    const selected =
+      previous.focus ?? (previous.offers.length === 1 ? 0 : undefined);
+    if (selected !== undefined)
+      return addOffer(
+        previous.offers[selected]!,
+        previous.plan,
+        previous.version,
+      );
     state.suggestions = previous;
     emit({
       type: "offers",
@@ -235,19 +253,8 @@ export async function respond(
     });
     return preview();
   }
-  if (
-    input.kind === "choose" ||
-    (/^(?:add |order |the )?(first|second|third|1|2|3)( one)?$/.test(message) &&
-      previous)
-  ) {
-    const offer =
-      input.kind === "choose"
-        ? previous?.offers.find((o) => o.dish.id === input.dishId)
-        : previous?.offers[
-            names.findIndex(
-              (n, i) => message.includes(n) || message.includes(String(i + 1)),
-            )
-          ];
+  if (input.kind === "choose") {
+    const offer = previous?.offers.find((o) => o.dish.id === input.dishId);
     if (!offer || !previous)
       return "Those suggestions are out of date. What should I look for now?";
     return addOffer(offer, previous.plan, previous.version);
@@ -287,18 +294,85 @@ export async function respond(
     return hi
       ? "Theek hai. Cart mein koi badlav nahi hua."
       : "I haven’t changed the cart or placed an order. Which options would you like to see?";
-  const cart = await call("view_cart");
-  if (/^(show|view|open)?\s*(my )?cart$/.test(message))
-    return cart.items.length
-      ? "Your cart totals ₹" + cart.total + "."
-      : "Your cart is empty.";
+  if (
+    /^(?:hi|hey|hello|hey genie|hello genie|namaste|help|what can you do|how does this work)[!?]*$/.test(
+      message,
+    )
+  ) {
+    state.suggestions = previous;
+    state.clarification = clarification;
+    state.retry = retry;
+    return hi || message.startsWith("namaste")
+      ? "Namaste! Main dishes aur delivery time compare kar sakta hoon. Aap kya khana chahenge?"
+      : "Hi! I can find dishes, compare prices and delivery times, or change your cart. What would you like to eat?";
+  }
+  if (
+    /^(?:thanks|thank you|thank you so much|shukriya|dhanyavaad)$/.test(message)
+  ) {
+    state.suggestions = previous;
+    state.clarification = clarification;
+    state.retry = retry;
+    return hi ? "Khushi hui!" : "You’re welcome!";
+  }
   if (/\b(vegan|kosher|halal)\b/.test(message))
     return "I can’t verify that requirement from this menu. I haven’t added anything.";
-  const revised = retrySearch(message, retry, cart);
+  if (previous) {
+    const ref = resolveOffer(message, previous, hi);
+    if (ref?.kind === "choose")
+      return addOffer(
+        previous.offers[ref.index]!,
+        previous.plan,
+        previous.version,
+      );
+    if (ref?.kind === "answer") {
+      state.suggestions = { ...previous, focus: ref.focus };
+      return ref.text;
+    }
+  }
+  const cart = await call("view_cart");
+  const info = cartDetails(message, cart, hi);
+  const cartQuestion =
+    /^(?:(?:show|view|open|what's in|what is in|check) (?:me )?)?(?:my |the )?cart\??$/.test(
+      message,
+    );
+  if (
+    info ||
+    cartQuestion ||
+    (cart.items.length &&
+      /^(?:what(?:'s| is) (?:the |my )?(?:total|eta|delivery time)|how much(?: is it| is the total| will it cost)?|how long(?: will it take)?|when will it arrive|kitna (?:time lagega|hua)|total batao|eta|total)\??$/.test(
+        message,
+      ))
+  ) {
+    const summary = info ?? cartSummary(cart, hi);
+    if (pending && cart.valid && pending.approval.version === cart.version)
+      return summary + " " + (await preview());
+    if (previous?.version === cart.version) state.suggestions = previous;
+    return summary;
+  }
+  const answer =
+    clarification && answerClarification(message, clarification, cart);
+  const explicitKind = requestKind(message.replace(/[?!]+$/, ""));
+  const seen =
+    previous && moreOptions(message)
+      ? [...(previous.seen ?? []), ...previous.offers.map((o) => o.dish.id)]
+      : undefined;
+  const unseen = (dish: Offer["dish"]) => !seen?.includes(dish.id);
+  const changes =
+    !explicitKind && previous
+      ? seen
+        ? previous.plan
+        : refinement(message, previous.plan)
+      : undefined;
+  if (changes && previous?.version !== cart.version) return errors.STALE_CART!;
+  const revised = answer ?? changes ?? retrySearch(message, retry, cart);
   if (typeof revised === "string") return revised;
   // Keep past orders, weather and personal ranking out of the model. Memory
   // requests only offer choices, even when phrased as "order my usual".
-  const kind = requestKind(message.replace(/[?!]+$/, ""));
+  const kind = explicitKind ?? (changes ? previous?.kind : undefined);
+  const context = previous?.kind
+    ? undefined
+    : (previous ??
+      (clarification?.field === "food" ? clarification : undefined));
   const { plan, mode } = revised
     ? { plan: revised, mode: "local" as const }
     : kind
@@ -317,29 +391,57 @@ export async function respond(
       : await planTurn(
           message,
           cart.items.map((i) => i.dish.name),
+          process.env.GEMINI_API_KEY,
+          fetch,
+          context && {
+            dish: context.plan.dish,
+            quantity: context.plan.quantity,
+            question: previous ? "choose" : "food",
+          },
         );
   emit({ type: "mode", mode });
-  // Quantity edits before choosing a dish refine the existing search. Only a
-  // subsequent explicit selection may write the cart.
+  // Gemini may point to a displayed option, but only local code computes
+  // prices, times and ratings. A model reference never selects a cart item.
   if (
     previous &&
-    !cart.items.length &&
-    plan.intent === "set" &&
-    plan.quantity &&
-    !plan.target &&
+    context &&
+    mode === "gemini" &&
+    (plan.compareBy || plan.inspectOption) &&
+    !plan.continueSearch &&
     !plan.unknownRestriction &&
-    /^(?:make (?:it|that)|change it to|set it to) (?:\d+|\w+)$/.test(message)
+    !plan.allergens?.length &&
+    !plan.diet &&
+    !plan.maxTotal &&
+    !plan.maxEtaMinutes
   ) {
     if (previous.version !== cart.version) return errors.STALE_CART!;
-    const count = plan.quantity;
-    Object.assign(plan, previous.plan, { intent: "browse", quantity: count });
+    const ref = resolveOffer(message, previous, hi, plan);
+    if (ref?.kind === "answer") {
+      state.suggestions = { ...previous, focus: ref.focus };
+      return ref.text;
+    }
+  }
+  if (
+    context &&
+    plan.continueSearch &&
+    ["browse", "clarify"].includes(plan.intent) &&
+    !plan.unknownRestriction
+  ) {
+    if (context.version !== cart.version) return errors.STALE_CART!;
+    Object.assign(plan, refineSearch(context.plan, plan));
   }
   if (plan.unknownRestriction)
     return "I can’t verify every ingredient you’ve excluded from this menu. I left the cart unchanged.";
-  if (plan.intent === "clarify")
+  if (plan.intent === "clarify") {
+    state.clarification = { field: "food", version: cart.version, plan };
+    if (plan.quantity && !plan.dish)
+      return hi
+        ? plan.quantity + " servings ke liye kaunsi dish chahiye?"
+        : "Which dish should I look for (" + plan.quantity + " servings)?";
     return hi
       ? "Aapko kaunsi dish ya cuisine chahiye?"
       : "What kind of dish or cuisine are you in the mood for?";
+  }
   if (
     !Number.isSafeInteger(plan.quantity ?? 1) ||
     (plan.quantity ?? 1) < 1 ||
@@ -365,12 +467,26 @@ export async function respond(
   };
   if (["set", "swap", "remove"].includes(plan.intent)) {
     const line = targetLine(cart, plan.target);
-    if (!line)
+    if (!line) {
+      if (cart.items.length) {
+        state.clarification = { field: "line", version: cart.version, plan };
+        const choices = cart.items
+          .map((i, index) => index + 1 + ". " + i.dish.name)
+          .join(", ");
+        return (
+          (hi
+            ? "Kaunsi dish badalni hai? "
+            : "Which dish would you like to change? ") + choices
+        );
+      }
       return hi
         ? "Kaunsi dish badalni hai?"
         : "Which dish would you like to change?";
-    if (plan.intent === "set" && !plan.quantity)
+    }
+    if (plan.intent === "set" && !plan.quantity) {
+      state.clarification = { field: "quantity", version: cart.version, plan };
       return "How many servings would you like?";
+    }
     let replacementDishId: string | undefined;
     if (plan.intent === "swap") {
       const milder = /less spicy|milder|less spice|kam teekha|kam spicy/.test(
@@ -430,6 +546,16 @@ export async function respond(
   };
   let offers: Offer[];
   let restaurant = cart.restaurant;
+  function exhausted() {
+    state.clarification = {
+      field: "food",
+      plan: { ...plan, dish: undefined, restaurant: undefined },
+      version: cart.version,
+    };
+    return hi
+      ? "Inhi preferences mein aur options nahi mile. Kaunsi aur dish dikhaun?"
+      : "There are no more matches with those preferences. What other dish would you like to try?";
+  }
   function rememberMiss(prompt?: string) {
     // Bind the miss to the effective limits, even if the profile is later loosened.
     state.retry = {
@@ -501,16 +627,19 @@ export async function respond(
           candidates.push({ dish, restaurant: r.name, cuisine: r.cuisine });
     }
     const context = await contextFor(kind);
-    const meal = mealFor(message);
+    const meal = changes && previous?.meal ? previous.meal : mealFor(message);
     const counts = new Map(cart.items.map((i) => [i.dish.id, i.quantity]));
     offers = rankOffers(
       candidates.filter(
-        (c) => (counts.get(c.dish.id) ?? 0) + (plan.quantity ?? 1) <= 99,
+        (c) =>
+          unseen(c.dish) &&
+          (counts.get(c.dish.id) ?? 0) + (plan.quantity ?? 1) <= 99,
       ),
       context,
       kind,
       meal,
     );
+    if (seen && !offers.length) return exhausted();
     if (kind !== "suggest" && !offers.length) {
       if (!context.past.length)
         return hi
@@ -523,7 +652,14 @@ export async function respond(
       return "None of those past dishes fit the current menu, cart and preferences. Try “Suggest something for me”.";
     }
     if (offers.length) {
-      state.suggestions = { offers, plan, version: cart.version };
+      state.suggestions = {
+        offers,
+        plan,
+        version: cart.version,
+        kind,
+        meal,
+        seen,
+      };
       emit({
         type: "offers",
         offers,
@@ -548,15 +684,24 @@ export async function respond(
       ...filters,
     });
     offers = menu.dishes
+      .filter(unseen)
       .slice(0, 3)
       .map((dish) => ({ dish, restaurant: menu.restaurant.name }));
   } else {
-    const { restaurants } = await call("search_restaurants", filters);
+    const { restaurants } = await call(
+      "search_restaurants",
+      seen ? { ...filters, includeDishes: true } : filters,
+    );
     offers = restaurants
-      .slice(0, 3)
-      .map((r) => ({ dish: r.topDish, restaurant: r.name }));
+      .flatMap((r) =>
+        (r.dishes ?? [r.topDish])
+          .filter(unseen)
+          .map((dish) => ({ dish, restaurant: r.name })),
+      )
+      .slice(0, 3);
   }
   if (!offers.length) {
+    if (seen) return exhausted();
     const quantity = plan.quantity ?? 1;
     // Before suggesting a smaller party, establish what the budget actually
     // covers. Look only within the same restrictions and remaining budget.
@@ -635,7 +780,7 @@ export async function respond(
   }
   if (plan.intent === "add" && offers[0])
     return addOffer(offers[0], plan, cart.version);
-  state.suggestions = { offers, plan, version: cart.version };
+  state.suggestions = { offers, plan, version: cart.version, seen };
   emit({ type: "offers", offers, quantity: plan.quantity ?? 1 });
   if (hi)
     return offers.length === 1

@@ -7,8 +7,14 @@ import {
   maxBytes,
   sampleRate,
 } from "../src/genie/wave.js";
-import { browserDictation, micError, recordClip } from "../web/dictation.js";
+import {
+  browserDictation,
+  dictatedDraft,
+  micError,
+  recordClip,
+} from "../web/dictation.js";
 import { selectVoice, spokenReply } from "../web/voice.js";
+import { checkedTranscript } from "../src/genie/transcription.js";
 
 test("voice selection uses local Hindi, then Indian English, with pronounceable text when voices are missing", () => {
   const english = { lang: "en-US", localService: true };
@@ -38,6 +44,48 @@ test("voice selection uses local Hindi, then Indian English, with pronounceable 
 
 const sample = encodeWave(new Float32Array(sampleRate).fill(0.1));
 const silent = encodeWave(new Float32Array(sampleRate));
+
+test("recording again replaces the previous clip and preserves typed or edited text", () => {
+  const first = dictatedDraft("Order ", "one dosa");
+  const second = dictatedDraft(first.draft, "two dosas", first);
+  assert.equal(second.draft, "Order two dosas");
+  const edited = dictatedDraft("Order two masala dosas", "under ₹500", second);
+  assert.equal(edited.draft, "Order two masala dosas under ₹500");
+  assert.equal(
+    dictatedDraft(edited.draft, "under ₹400", edited).draft,
+    "Order two masala dosas under ₹400",
+  );
+});
+
+test("Hinglish keeps the actual words and rejects conflicting approvals or lost negatives", () => {
+  for (const [original, transcript] of [
+    ["हाँ, कर दो।", "Haan, kar do."],
+    ["दो मसाला डोसा, बिना मूंगफली के।", "Do masala dosa, bina moongfali ke."],
+    ["अभी नहीं", "Abhi nahi"],
+    ["Isko kam spicy kar do", "Isko kam spicy kar do"],
+  ] as const)
+    assert.equal(checkedTranscript({ original, transcript }, true), transcript);
+  assert.equal(
+    checkedTranscript(
+      { original: "One, sorry, two dosas", transcript: "Two dosas" },
+      true,
+    ),
+    "One, sorry, two dosas",
+  );
+  for (const [original, transcript] of [
+    ["हाँ?", "Haan"],
+    ["हाँ, लेकिन रुको।", "Haan"],
+    ["No, wait", "Yes, place it."],
+    ["बिना पीनट और एग के", "bina peanut oil ke"],
+    ["वेज डोसा", "non veg dosa"],
+    ["[unclear] कर दो", "kar do"],
+    ["हाँ", "Haan, cold drink kar do"],
+    ["बिना मूंगफली के", "Moongfali ke"],
+    ["", "ha"],
+    ["कर दो", "[unclear]"],
+  ])
+    assert.equal(checkedTranscript({ original, transcript }, true), "");
+});
 
 test("voice encoder caps duration and rejects short, silent or malformed clips", () => {
   assert.equal(encodeWave(new Float32Array(sampleRate * 21)).length, maxBytes);
@@ -78,7 +126,18 @@ test("transcription requires auth, validates audio before Gemini and never submi
           steps: [
             {
               type: "model_output",
-              content: [{ type: "text", text: JSON.stringify({ transcript }) }],
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    ...(JSON.parse(String(init?.body)).response_format.schema
+                      .properties.original
+                      ? { original: transcript }
+                      : {}),
+                    transcript,
+                  }),
+                },
+              ],
             },
           ],
         },
@@ -121,6 +180,11 @@ test("transcription requires auth, validates audio before Gemini and never submi
   assert.equal(payload.store, false);
   assert.equal(payload.tools, undefined);
   assert.match(payload.input[0].text, /Hinglish/);
+  assert.equal(payload.generation_config.temperature, 0);
+  assert.deepEqual(payload.response_format.schema.required, [
+    "original",
+    "transcript",
+  ]);
   assert.deepEqual(payload.input[1], {
     type: "audio",
     mime_type: "audio/wav",
@@ -135,8 +199,10 @@ test("transcription requires auth, validates audio before Gemini and never submi
   assert.equal((await upload()).status, 502);
   status = 429;
   assert.equal((await upload()).status, 429);
-  status = 500;
-  assert.equal((await upload()).status, 502);
+  status = 503;
+  const unavailable = await upload();
+  assert.equal(unavailable.status, 503);
+  assert.match((await unavailable.json()).error, /browser dictation/);
   assert.equal((await upload()).status, 429);
   assert.equal(calls.length, 6);
 });
@@ -171,16 +237,19 @@ test("browser dictation combines segments and reports silent endings and permiss
       (text) => drafts.push(text),
     );
   const listening = start();
-  current.onresult({ results: [[{ transcript: "two dosas" }]] });
+  const segment = (transcript: string, isFinal = true) =>
+    Object.assign([{ transcript }], { isFinal });
+  current.onresult({ results: [segment("two dosas", false)] });
   current.onresult({
-    results: [
-      [{ transcript: "two dosas" }],
-      [{ transcript: " without peanuts" }],
-    ],
+    results: [segment("two dosas"), segment(" without peanuts")],
   });
   current.stop();
   assert.equal(await listening, "two dosas without peanuts");
   assert.deepEqual(drafts, ["two dosas", "two dosas without peanuts"]);
+  const incomplete = start();
+  current.onresult({ results: [segment("Yes"), segment("but wait", false)] });
+  current.stop();
+  await assert.rejects(incomplete, /mid-sentence/);
   const empty = start();
   current.stop();
   await assert.rejects(empty, /ended without text/);

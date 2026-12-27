@@ -31,6 +31,10 @@ const words: Record<string, string> = {
   चाहिये: "chahiye",
   मूंगफली: "peanuts",
   मूँगफली: "peanuts",
+  पीनट: "peanut",
+  पीनट्स: "peanuts",
+  एग: "egg",
+  एग्स: "eggs",
   अंडा: "egg",
   अंडे: "egg",
   दूध: "milk",
@@ -185,8 +189,40 @@ export function command(text: string) {
   return s;
 }
 
+// Keep the editable draft literal. Interpret spoken budgets and times only
+// when parsing a submitted request, never inside the transcription service.
+const hundreds: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
+const tens: Record<string, number> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90,
+};
+const compound =
+  /\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/g;
 export function foodRequest(text: string) {
-  let s = romanize(text);
+  let s = romanize(text)
+    .replace(compound, (_, t, n) => String(tens[t]! + (n ? hundreds[n]! : 0)))
+    .replace(
+      /\b(one|two|three|four|five|six|seven|eight|nine|ten) hundred(?: (?:and )?(\d{2})\b(?!\s*min))?\b/g,
+      (_, n, t) => String(hundreds[n]! * 100 + Number(t ?? 0)),
+    )
+    .replace(/\bis ko\b/g, "isko");
   if (
     !isHinglish(text) &&
     !/\b(ek|teen|chaar|paanch|halka|teekhe|tikhi|doodh|anda|sau)\b/.test(s)
@@ -198,7 +234,7 @@ export function foodRequest(text: string) {
       (_, n) => numbers[n] + "00",
     )
     .replace(/\b(tees|tis) min/g, "30 min")
-    .replace(/\b(?:moong|mung)pha?li\b|\b(?:moong|mung)fali\b/g, "peanut")
+    .replace(/\b(?:moong|mung) ?(?:pha?li|fali)\b/g, "peanut")
     .replace(/\b(?:doodh|dudh)\b/g, "milk")
     .replace(/\b(?:anda|ande)\b/g, "egg")
     .replace(/\b(?:aur|ya)\b/g, "and")
@@ -214,7 +250,7 @@ export function foodRequest(text: string) {
       /\b(?:teekha|teekhi|teekhe|tikha|tikhi|chatpata|masaledar)\b/g,
       "spicy",
     )
-    .replace(/\b(?:rupaye|rupay|rupaiye)\b/g, "rupees")
+    .replace(/\b(?:rupaye|rupay|rupai|rupaiye)\b/g, "rupees")
     .replace(
       /(?:₹\s*)?(\d+)\s*(?:rupees|rs)?\s*se kam\b(?:\s+(?:mein|me)\b)?/g,
       "under $1",

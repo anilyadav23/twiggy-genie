@@ -16,10 +16,14 @@ The weights below come from the brief. They describe the available points.
 | Agent quality | 20 | [Chat tests](test/genie.test.ts) cover vague requests, choices, quantity changes, swaps, stale previews, negative instructions, blocked searches and two-stage approval. The public demo uses Gemini 3.5 Flash-Lite. The [paired benchmark](eval/comparison.md) reports coverage and fallback separately. |
 | Guardrails | 15 | [Checkout](src/commerce/checkout.ts) revalidates quotes under lock. Every one of the 3,000 dishes is checked against diet and allergen rules in the catalogue suite. Eight injected listings and one expensive order are exercised end to end. Allergen checks depend on the supplied labels. |
 | Evaluations | 10 | [Original cases](eval/results.md) include exact outcomes, tools, latency and cost. The [follow-up tests](eval/recovery.test.ts) exercise changed customer requests independently. No case was removed or rescored. |
-| Engineering | 10 | Type checking, production build, 72 automated tests and the local production smoke test passed. The GitHub repo is public. GitHub reports creation on 21 December 2026. The brief did not include a precise unlock timestamp to compare. |
+| Engineering | 10 | Type checking, production build, 82 automated tests and the local production smoke test passed. The GitHub repo is public. GitHub reports creation on 21 December 2026. The brief did not include a precise unlock timestamp to compare. |
 | Additional features | Up to 30 bonus | [Hinglish](src/genie/hinglish.ts), [voice input tests](test/voice.test.ts), [spoken replies](web/voice.ts), [revocable group links](test/group.test.ts), [order history and weather](test/suggestions.test.ts), visible tool calls and SSE tracking are implemented. The browser recorder and Gemini preserved the quantity, budget and peanut exclusion in a synthetic speech test. Discarding a second clip preserved the draft with no extra upload. Physical microphone accuracy was not measured. |
 
 ## Voice checkout
+
+In two complete Gemini runs on the same 12 synthetic Hinglish clips, exact matches rose from 7 to 9. Comparing the 78 reference words after lowercasing and removing punctuation gave 14 word edits before and 7 after. This small set was used to tune the prompt. It gives no estimate of accuracy on a real microphone.
+
+The new run preserved “haan kar do” and “peanut aur egg”. It still split “teekha”, heard “veg” as “which” and dropped “pehle” from a conditional response. An earlier trial misheard “peanut aur egg” as “peanut oil”. A repeat run encountered intermittent provider HTTP 503 errors. Users can edit, re-record or use browser dictation before sending. Keep allergies in the profile for the server-side checks.
 
 The microphone transcribed “Yes, place it.” correctly, but the original confirmation matcher only recognized the two parts separately. The updated [checkout tests](test/genie.test.ts) cover the combined phrase, short answers like “ha” and “ker do” at different points in the conversation, conditional replies, stale and missing approvals, replay and a separate second approval for orders above ₹2,000.
 

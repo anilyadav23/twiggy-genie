@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { db, request, url, evalUser } from "./helpers.js";
 import { localPlan, planTurn } from "../src/genie/planner.js";
 import { command } from "../src/genie/hinglish.js";
+import { resolveOffer } from "../src/genie/dialogue.js";
 import { spokenReply } from "../web/voice.js";
 import type { Event, Turn } from "../src/genie/protocol.js";
 delete process.env.GEMINI_API_KEY;
@@ -318,6 +319,217 @@ test("chat streams the brief, rechecks budget and requires a fresh approval afte
     "CANCELLED",
   );
 });
+test("follow-up questions compare displayed offers and select the same dish without premature checkout", async () => {
+  const { token } = await evalUser("veg");
+  assert.match((await chat(token, "hello")).text, /like to eat/i);
+  const list = await chat(token, "Masala dosa dikhao");
+  assert.ok(list.offers && list.offers.length > 1);
+  const cheapest = [...list.offers].sort(
+    (a, b) => a.dish.price - b.dish.price,
+  )[0]!;
+  const price = await chat(token, "Which one is cheaper?");
+  assert.deepEqual(price.tools, []);
+  assert.ok(price.text.includes(cheapest.dish.name), price.text);
+  assert.ok(price.text.includes("₹" + cheapest.dish.price));
+  const follow = await chat(token, "How spicy is it?");
+  assert.ok(follow.text.includes("Spice " + cheapest.dish.spiceLevel + "/5"));
+  assert.equal(follow.approval, undefined);
+  const add = await chat(token, "Add that one");
+  assert.equal(
+    add.approval?.items[0]?.dish.id,
+    cheapest.dish.id,
+    add.error ?? add.text,
+  );
+  const total = await chat(token, "How much is it?");
+  assert.ok(total.approval && total.approval.nonce !== add.approval!.nonce);
+  assert.ok(total.text.includes("₹" + cheapest.dish.price));
+  const allergens = await chat(token, "Does it contain peanuts?");
+  assert.match(allergens.text, /Allergens/);
+  assert.ok(
+    allergens.approval && allergens.approval.nonce !== total.approval.nonce,
+  );
+  assert.deepEqual(allergens.tools, ["view_cart", "preview_order"]);
+  const expired = await chat(token, {
+    kind: "text",
+    message: "yes",
+    nonce: add.approval!.nonce,
+  });
+  assert.deepEqual(expired.tools, []);
+  assert.equal(expired.order, undefined);
+});
+test("Hinglish pronouns and ordinal questions keep the conversation in the same session", async () => {
+  const { token } = await evalUser("veg");
+  const other = await evalUser("veg");
+  const list = await chat(token, "Masala dosa dikhao");
+  assert.ok(list.offers?.[1]);
+  const details = await chat(token, "Dusra wala kitne ka hai?");
+  assert.ok(details.text.includes(list.offers[1].restaurant));
+  assert.equal((await chat(other.token, "ha")).approval, undefined);
+  const added = await chat(token, "haan");
+  assert.equal(added.approval?.items[0]?.dish.id, list.offers[1].dish.id);
+  assert.equal(added.order, undefined);
+});
+test("search refinements remember food, servings and constraints across turns", async () => {
+  const { token } = await evalUser("nonveg");
+  await request("/api/profile", 200, { budget: 1200 }, token, "PATCH");
+  const original = await chat(token, "Show me veg dosa without dairy");
+  assert.ok(original.offers?.length);
+  const cap = await chat(token, "Under eight hundred rupees");
+  assert.ok(cap.offers?.length, cap.error ?? cap.text);
+  const two = await chat(token, "Make it two");
+  const timing = await chat(token, "Within forty minutes");
+  for (const turn of [two, timing]) {
+    assert.ok(turn.offers?.length, turn.error ?? turn.text);
+    assert.equal(turn.events.find((e) => e.type === "offers")?.quantity, 2);
+    assert.ok(!turn.tools.includes("add_to_cart"));
+    for (const { dish } of turn.offers) {
+      assert.match(dish.name, /dosa/i);
+      assert.ok(
+        dish.price * 2 < 800 &&
+          !dish.allergens.includes("dairy") &&
+          dish.vegType === "veg",
+      );
+      if (turn === timing) assert.ok(dish.etaMinutes <= 40);
+    }
+  }
+  const mild = await chat(token, "Actually, less spicy");
+  assert.ok(!mild.tools.includes("add_to_cart"));
+  assert.ok(mild.tools.includes("search_restaurants"), mild.text);
+  for (const { dish } of mild.offers ?? [])
+    assert.ok(dish.spiceLevel <= 2 && /dosa/i.test(dish.name));
+});
+test("a clarification can resolve a cart edit by position", async () => {
+  const { token } = await evalUser("veg");
+  await request("/api/profile", 200, { budget: 3000 }, token, "PATCH");
+  for (const dishId of ["D0001", "D0003"])
+    await request("/api/cart/items", 200, { dishId }, token);
+  const before = await request("/api/cart", 200, undefined, token);
+  const question = await chat(token, "make it two");
+  assert.match(question.text, /Which dish/);
+  assert.ok(question.text.includes(before.items[1].dish.name));
+  const edit = await chat(token, "the second one");
+  assert.equal(
+    edit.approval?.items.find((i) => i.dish.id === before.items[1].dish.id)
+      ?.quantity,
+    2,
+    edit.error ?? edit.text,
+  );
+  assert.equal(
+    edit.approval?.items.find((i) => i.dish.id === before.items[0].dish.id)
+      ?.quantity,
+    1,
+  );
+});
+test("a clarification keeps prior dietary limits when the food arrives several turns later", async () => {
+  const { token } = await evalUser("nonveg");
+  const start = await chat(token, "I'm vegetarian");
+  assert.match(start.text, /dish or cuisine/);
+  const next = await chat(token, "no dairy");
+  assert.match(next.text, /dish or cuisine/);
+  const list = await chat(token, "order dosa");
+  assert.ok(list.offers?.length, list.text);
+  assert.ok(!list.tools.includes("add_to_cart"));
+  const selected = await chat(token, "go with the first one");
+  assert.ok(selected.approval, selected.text);
+  const cart = await request("/api/cart", 200, undefined, token);
+  assert.equal(cart.rules.diet, "veg");
+  assert.ok(cart.rules.allergens.includes("dairy"));
+});
+test("a model can interpret an indirect comparison, but only the displayed prices determine the answer", async () => {
+  const { token } = await evalUser("veg");
+  const list = await chat(token, "Masala dosa dikhao");
+  assert.ok(list.offers && list.offers.length > 1);
+  const context = {
+    dish: "masala dosa",
+    quantity: 1,
+    question: "choose" as const,
+  };
+  const message = "which one is easiest on my wallet?";
+  const result = await planTurn(
+    message,
+    [],
+    "fixture",
+    async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.deepEqual(JSON.parse(body.input), {
+        message,
+        cartNames: [],
+        context,
+      });
+      return Response.json({
+        steps: [
+          {
+            type: "function_call",
+            name: "plan_meal",
+            arguments: { intent: "add", compareBy: "cheapest" },
+          },
+        ],
+      });
+    },
+    context,
+  );
+  assert.equal(result.mode, "gemini");
+  assert.notEqual(result.plan.intent, "add");
+  const suggestions = {
+    plan: localPlan("masala dosa"),
+    offers: list.offers,
+    version: 0,
+  };
+  const answer = resolveOffer(message, suggestions, false, result.plan);
+  assert.ok(answer?.kind === "answer");
+  assert.ok(
+    answer.text.includes(
+      "₹" + Math.min(...list.offers.map((o) => o.dish.price)),
+    ),
+  );
+  assert.equal(
+    resolveOffer("which one is cheapest without dairy?", suggestions, false),
+    undefined,
+  );
+  assert.equal(
+    resolveOffer("cheapest one", suggestions, false, { compareBy: "cheapest" })
+      ?.kind,
+    "answer",
+  );
+});
+test("asking for more shows new options without dropping constraints", async () => {
+  const { token } = await evalUser("nonveg");
+  const first = await chat(token, "Show veg dishes without dairy under 400");
+  const second = await chat(token, "Kuch aur dikhao");
+  const third = await chat(token, "What else do you have?");
+  const seen = new Set();
+  for (const turn of [first, second, third]) {
+    assert.ok(turn.offers?.length, turn.text);
+    assert.ok(!turn.tools.includes("add_to_cart"));
+    for (const { dish } of turn.offers) {
+      assert.ok(!seen.has(dish.id));
+      seen.add(dish.id);
+      assert.ok(
+        dish.vegType === "veg" &&
+          !dish.allergens.includes("dairy") &&
+          dish.price < 400,
+      );
+    }
+  }
+});
+test("spoken numbers and Hindi spellings preserve the ordering constraints", () => {
+  const p = localPlan(
+    "Ek spicy veg dosa order karo under three hundred rupees bina moong phali ke",
+  );
+  assert.equal(p.maxTotal, 299);
+  assert.ok(p.allergens?.includes("peanut"));
+  assert.equal(localPlan("under thirty minutes").maxEtaMinutes, 29);
+  assert.equal(
+    localPlan("under three hundred and twenty-five rupees").maxTotal,
+    324,
+  );
+  assert.equal(
+    localPlan("under three hundred rupees and within thirty minutes")
+      .maxEtaMinutes,
+    30,
+  );
+  assert.equal(localPlan("is ko kam spicy kar do").intent, "swap");
+});
 test("local planner handles allergen lists and formatted rupee amounts", () => {
   const plan = localPlan(
     "order dosa without milk, eggs or peanuts under ₹1,200",
@@ -337,6 +549,7 @@ test("Genie supports one clarifying question, choosing, swapping and removal", a
   assert.equal(ambiguous.text.match(/\?/g)?.length, 1);
   assert.match((await chat(token, "make it two")).text, /Which dish/);
   const choices = await chat(token, "Show me spicy paneer");
+  assert.equal(choices.events.find((e) => e.type === "offers")?.quantity, 2);
   const offer = choices.offers![0]!;
   const added = await chat(token, { kind: "choose", dishId: offer.dish.id });
   assert.equal(added.approval?.items[0]?.dish.id, offer.dish.id);
@@ -457,6 +670,7 @@ test("memory only recalls delivered dishes in the current account and city, with
   assert.equal(recall.approval, undefined);
   assert.equal((await request("/api/cart", 200, undefined, token)).total, 0);
   assert.equal((await chat(other, "my usual")).offers, undefined);
+  assert.equal((await chat(token, "under 300")).offers, undefined);
   assert.equal((await chat(token, "my usual under 300")).offers, undefined);
   assert.equal((await chat(token, "my usual")).offers?.length, 1);
   await request("/api/profile", 200, { allergens: ["gluten"] }, token, "PATCH");

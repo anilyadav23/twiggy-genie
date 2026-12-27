@@ -2,7 +2,7 @@
 
 [Open Genie](https://twiggy-genie-jgjs.onrender.com/) · [Health check](https://twiggy-genie-jgjs.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Planner comparison](eval/comparison.md) · [Checklist review](REVIEW.md)
 
-**Public MCP endpoint** — `https://twiggy-genie-jgjs.onrender.com/mcp` over Streamable HTTP. The demo uses Gemini 3.5 Flash-Lite for meal planning and simulates orders. Genie sends the current food request and cart dish names to Gemini. Keep personal details out of chat. The free database is scheduled to expire on January 25, 2027. If the service is asleep, open the health check and wait for `{"status":"ok"}`.
+**Public MCP endpoint** — `https://twiggy-genie-jgjs.onrender.com/mcp` over Streamable HTTP. The demo uses Gemini 3.5 Flash-Lite for meal planning and simulates orders. Genie may send the current food request, cart dish names and limited search context to Gemini. Keep personal details out of chat. The free database is scheduled to expire on January 25, 2027. If the service is asleep, open the health check and wait for `{"status":"ok"}`.
 
 Create a fresh demo user from a terminal. Copy only the returned `token` value into the MCP client's bearer token field. Treat it as a password and keep it out of shared logs.
 
@@ -43,6 +43,12 @@ Try “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts
 
 If no dish qualifies, **Show alternatives** searches again with the original dietary, price, quantity and time limits. Genie can suggest fewer servings when the budget cannot cover the party. You can change the search explicitly with “Show alternatives for 4” or “Show alternatives under ₹250”. Your profile and existing cart restrictions still apply. You choose a dish before the cart changes. **New chat** clears the current conversation and pending approval while keeping the saved cart.
 
+### Following a conversation
+
+Try “Masala dosa dikhao” → “Which is cheaper?” → “How spicy is it?” → “Add that one” → “How much is it?” → “Abhi nahi”. The price and spice answers refer to the same option. Adding a dish opens a preview. Asking about the total refreshes that preview. Only a separate approval can place the order.
+
+Before choosing a dish, try “Under ₹400”, “Less spicy” or “Kuch aur dikhao”. Genie carries forward the search limits and can show more matching dishes. “Make it two” changes the search quantity when you’re browsing. With multiple items in the cart, Genie can ask which one to change. Answer with a name or position such as “the second one”. **New chat** clears conversational references.
+
 ### Personal picks and order memory
 
 On the welcome screen, choose **Breakfast picks** or the equivalent shortcut for the current time in India. Try “Suggest lunch under ₹300 without dairy”, “What should I eat right now?” or “Kuch suggest karo”. Genie shows up to three choices with reasons, prices and ETA. You can request another mealtime explicitly. Select **Add** or reply “first” to review the cart. Only a separate confirmation can place an order.
@@ -55,7 +61,9 @@ Genie requests current conditions from [Open-Meteo](https://open-meteo.com/) and
 
 1. Pick **English** or **Hinglish**, tap the microphone and allow access if prompted. Start speaking when **Listening** appears. Try “Order two masala dosas under 500 rupees without peanuts.”
 2. Tap **Transcribe with Gemini** when you finish. This sends the clip through Twiggy to Gemini and uses API quota. Recording stops automatically at 20 seconds and still waits for your choice. Tap **×** to discard before uploading.
-3. Review the editable draft, especially quantities, prices and exclusions. Tap **Send** to ask Genie. Transcribing alone leaves your cart and orders unchanged.
+3. Review the editable draft, especially quantities, prices and exclusions. Tap the mic again to replace the last unedited recording. Any text you type or edit stays in the draft. Tap **Send** to ask Genie. Transcribing alone leaves your cart and orders unchanged.
+
+Hinglish dictation asks for the spoken words, including corrections and numbers. Genie checks for disagreement about questions, approval, negatives and common dietary terms between two renderings of the same recording. If speech is unclear, try recording again or type the correction. See [voice test results and limits](REVIEW.md#voice-checkout).
 
 Gemini voice uses the same server key as the planner. Twiggy keeps recordings in memory only. If the key or recording support is missing, Genie tries browser dictation, which may use an external speech service. If the microphone picks up silence, check the selected input device and mute switch. Typing always works without microphone access.
 
@@ -75,7 +83,7 @@ Links last up to an hour. After a reload, **Replace link** creates a new invitat
 
 ### Model setup
 
-The local planner works without a key. For [Gemini function calling](https://aistudio.google.com/docs/function-calling), set `GEMINI_API_KEY` in the ignored server `.env`, optionally change `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), then restart the server. Keep the key out of the browser. When enabled, the planner sends the current food request and cart dish names to Gemini. Avoid entering personal details in chat.
+The local planner works without a key. For [Gemini function calling](https://aistudio.google.com/docs/function-calling), set `GEMINI_API_KEY` in the ignored server `.env`, optionally change `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), then restart the server. Keep the key out of the browser. When enabled, the planner sends the current food request and cart dish names to Gemini. For follow-ups it can also include the previous search term, quantity and whether Genie asked for a food or a choice. Avoid entering personal details in chat.
 
 Gemini can propose a typed `plan_meal` call. The server validates its arguments, combines them with locally detected restrictions and falls back to local mode on a timeout or invalid response. The chat header shows the mode. The model has no checkout or cancellation tool. The application streams tool activity and server-written replies. The [Genie tests](test/genie.test.ts) use mocked Gemini responses and a real local MCP connection. They do not require a paid API call.
 

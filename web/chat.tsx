@@ -26,6 +26,7 @@ import {
   browserDictation,
   browserRecognizer,
   canRecord,
+  dictatedDraft,
   micError,
   prepareClip,
   recordClip,
@@ -366,7 +367,9 @@ export function Composer({
   const [offerBrowser, setOfferBrowser] = useState(false);
   const session = useRef<VoiceSession | null>(null);
   const active = phase !== "idle";
-  const dictated = useRef(false);
+  const dictated = useRef<ReturnType<typeof dictatedDraft> | undefined>(
+    undefined,
+  );
 
   function cancel() {
     session.current?.controller.abort();
@@ -407,16 +410,18 @@ export function Composer({
   function received(s: VoiceSession, text: string) {
     if (s.controller.signal.aborted) return;
     cancel();
-    const draft = [value.trimEnd(), text].filter(Boolean).join(" ");
-    if (draft.length > 800) {
+    const result = dictatedDraft(value, text, dictated.current);
+    if (result.draft.length > 800) {
       setHint(
         "That would exceed 800 characters. Shorten your draft and try again.",
       );
       return;
     }
-    setValue(draft);
-    dictated.current = true;
-    setHint("Check what I heard, then send. I’ll read the reply aloud.");
+    setValue(result.draft);
+    dictated.current = result;
+    setHint(
+      "Check the words before sending. Tap the mic again to replace this recording.",
+    );
   }
   function failed(s: VoiceSession, error: unknown) {
     if (s.controller.signal.aborted) return;
@@ -491,8 +496,8 @@ export function Composer({
   function send(e: FormEvent) {
     e.preventDefault();
     if (!value.trim() || busy || session.current) return;
-    submit(value.trim(), dictated.current);
-    dictated.current = false;
+    submit(value.trim(), !!dictated.current);
+    dictated.current = undefined;
     setValue("");
     setHint("");
     setOfferBrowser(false);
@@ -565,7 +570,7 @@ export function Composer({
               value={value}
               onChange={(e) => {
                 setValue(e.target.value);
-                if (!e.target.value) dictated.current = false;
+                if (!e.target.value) dictated.current = undefined;
                 setHint("");
                 setOfferBrowser(false);
               }}

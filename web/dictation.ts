@@ -5,7 +5,20 @@ import {
   sampleRate,
 } from "../src/genie/wave.js";
 
-type Results = ArrayLike<ArrayLike<{ transcript: string }>>;
+// A retry replaces only the last unedited recording. Edits belong to the
+// user and become part of the typed prefix for the next recording.
+export function dictatedDraft(
+  value: string,
+  text: string,
+  previous?: { prefix: string; draft: string },
+) {
+  const prefix = previous?.draft === value ? previous.prefix : value.trimEnd();
+  return { prefix, draft: [prefix, text.trim()].filter(Boolean).join(" ") };
+}
+
+type Results = ArrayLike<
+  ArrayLike<{ transcript: string }> & { isFinal: boolean }
+>;
 type Recognition = {
   lang: string;
   interimResults: boolean;
@@ -62,7 +75,8 @@ export function browserDictation(
     const rec = new Recognizer();
     rec.lang = lang;
     rec.interimResults = true;
-    let text = "";
+    let finalText = "";
+    let partial = false;
     const stop = () => rec.stop();
     const timer = setTimeout(stop, maxSeconds * 1000);
     signal.addEventListener(
@@ -76,18 +90,25 @@ export function browserDictation(
     );
     rec.onresult = ({ results }) => {
       if (signal.aborted) return;
-      const draft = Array.from(results, (r) => r[0]?.transcript.trim())
+      const segments = Array.from(results);
+      const draft = segments
+        .map((r) => r[0]?.transcript.trim())
         .filter(Boolean)
         .join(" ");
-      if (draft) {
-        text = draft;
-        interim(text);
-      }
+      partial = segments.some((r) => !r.isFinal);
+      finalText = partial ? "" : draft;
+      interim(draft);
     };
     rec.onerror = ({ error }) => reject(Error(micError(error)));
     rec.onend = () => {
       clearTimeout(timer);
-      if (text) resolve(text);
+      if (finalText) resolve(finalText);
+      else if (partial)
+        reject(
+          Error(
+            "Dictation ended mid-sentence. Please repeat the full request.",
+          ),
+        );
       else
         reject(
           Error(
